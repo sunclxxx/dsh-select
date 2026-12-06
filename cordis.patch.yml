@@ -1,0 +1,7 @@
+# dsh-select bundle patch
+# Auto-mounts the host plugin and web settings UI when installed via:
+#   dsh plugin --profile web add <package-or-path>
+- insert:
+    - id: dsh-select
+      name: 'dsh-select'
+      disabled: !!js "[...ctx.loader.entries()].some((e) => e.options.name === 'dsh-select' && e.options.id !== 'dsh-select' && !e.disabled)"

@@ -1,0 +1,61 @@
+{
+  "name": "dsh-select",
+  "displayName": "DSH Select",
+  "version": "1.0.0",
+  "description": "Ephemeral global text-selection tool plugin for DeepSeek Harness — translate, explain, and optimize prompts anywhere on Windows with all DSH models, zero history, zero tray/taskbar icons.",
+  "author": "sunclxxx",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sunclxxx/dsh-select.git"
+  },
+  "homepage": "https://github.com/sunclxxx/dsh-select#readme",
+  "bugs": {
+    "url": "https://github.com/sunclxxx/dsh-select/issues"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "dsh",
+    "windows",
+    "text-selection",
+    "translate",
+    "explain",
+    "prompt-optimizer",
+    "ephemeral"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots"
+      ]
+    }
+  },
+  "files": [
+    "lib",
+    "native",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node test/plugin.test.mjs",
+    "build:native": "node -e \"import('./lib/runtime-builder.js').then(m => m.ensureHelperExecutable({ force: true })).then(r => console.log(JSON.stringify(r)))\""
+  }
+}
