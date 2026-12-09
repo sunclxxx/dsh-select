@@ -1053,12 +1053,17 @@ namespace DshSelect
         public const int WM_KEYDOWN = 0x0100;
         public const int WM_SYSKEYDOWN = 0x0104;
 
+        public const int WM_NCCALCSIZE = 0x0083;
         public const int WM_NCHITTEST = 0x0084;
         public const int WM_NCLBUTTONDOWN = 0x00A1;
         public const int WM_MOUSEACTIVATE = 0x0021;
         public const int WM_SETREDRAW = 0x000B;
         public const int WM_ERASEBKGND = 0x0014;
         public const int WM_COPY = 0x0301;
+
+        public const int WS_THICKFRAME = 0x00040000;
+        public const int LOGPIXELSX = 88;
+        public const int LOGPIXELSY = 90;
 
         public const int MA_NOACTIVATE = 3;
 
@@ -1114,6 +1119,8 @@ namespace DshSelect
 
         public const uint SMTO_ABORTIFHUNG = 0x0002;
 
+        public const int EM_GETRECT = 0x00B2;
+        public const int EM_FORMATRANGE = 0x0439;
         public const int EM_GETSCROLLPOS = 0x04DD;
         public const int EM_SETSCROLLPOS = 0x04DE;
 
@@ -1281,11 +1288,37 @@ namespace DshSelect
         [DllImport("user32.dll")]
         public static extern bool ReleaseCapture();
 
+        [StructLayout(LayoutKind.Sequential)]
+        public struct CHARRANGE
+        {
+            public int cpMin;
+            public int cpMax;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct FORMATRANGE
+        {
+            public IntPtr hdc;
+            public IntPtr hdcTarget;
+            public RECT rc;
+            public RECT rcPage;
+            public CHARRANGE chrg;
+        }
+
         [DllImport("user32.dll")]
         public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
         [DllImport("user32.dll")]
         public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref POINT lParam);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref RECT lParam);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref FORMATRANGE lParam);
+
+        [DllImport("gdi32.dll")]
+        public static extern int GetDeviceCaps(IntPtr hdc, int nIndex);
 
         [DllImport("user32.dll", SetLastError = true)]
         public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
@@ -2912,9 +2945,21 @@ namespace DshSelect
 
         public bool SuppressErase = false;
         public Action OnEphemeralCopyCompleted;
+        public Func<Point, bool> ShouldPassThroughHitTest;
 
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == NativeMethods.WM_NCHITTEST && ShouldPassThroughHitTest != null)
+            {
+                long lp = m.LParam.ToInt64();
+                int x = (short)(lp & 0xFFFF);
+                int y = (short)((lp >> 16) & 0xFFFF);
+                if (ShouldPassThroughHitTest(new Point(x, y)))
+                {
+                    m.Result = new IntPtr(NativeMethods.HTTRANSPARENT);
+                    return;
+                }
+            }
             if (SuppressErase && m.Msg == NativeMethods.WM_ERASEBKGND)
             {
                 m.Result = new IntPtr(1);
@@ -2978,6 +3023,79 @@ namespace DshSelect
                     NativeMethods.RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, NativeMethods.RDW_INVALIDATE | NativeMethods.RDW_UPDATENOW);
                 }
             }
+        }
+
+        /// <summary>
+        /// Synchronously measures full wrapped RTF content height in pixels via EM_FORMATRANGE (measure-only).
+        /// Immune to scroll offset, current viewport clipping, and RICHEDIT50W deferred background layout.
+        /// </summary>
+        public int MeasureContentHeightPx(int fallbackWidthPx, int fallbackLineExtraPx)
+        {
+            if (!IsHandleCreated) return -1;
+            int textLen = TextLength;
+            if (textLen <= 0) return 0;
+
+            int formatWidthPx = 0;
+            var editRect = new NativeMethods.RECT();
+            NativeMethods.SendMessage(Handle, NativeMethods.EM_GETRECT, IntPtr.Zero, ref editRect);
+            if (editRect.Right - editRect.Left >= 40)
+            {
+                formatWidthPx = editRect.Right - editRect.Left;
+            }
+            if (formatWidthPx < 40)
+            {
+                formatWidthPx = ClientSize.Width >= 40 ? ClientSize.Width : fallbackWidthPx;
+            }
+            if (formatWidthPx < 40) return -1;
+
+            int measuredPx = -1;
+            IntPtr hdc = NativeMethods.GetDC(Handle);
+            if (hdc != IntPtr.Zero)
+            {
+                try
+                {
+                    int dpiX = NativeMethods.GetDeviceCaps(hdc, NativeMethods.LOGPIXELSX);
+                    int dpiY = NativeMethods.GetDeviceCaps(hdc, NativeMethods.LOGPIXELSY);
+                    if (dpiX <= 0) dpiX = 96;
+                    if (dpiY <= 0) dpiY = 96;
+
+                    int widthTwips = Math.Max(720, (int)Math.Floor((formatWidthPx - 2) * 1440.0 / dpiX));
+                    int maxHeightTwips = 1440 * 40; // 40 inches ceiling (~3840px at 96 DPI)
+
+                    var fmt = new NativeMethods.FORMATRANGE();
+                    fmt.hdc = hdc;
+                    fmt.hdcTarget = hdc;
+                    fmt.rc = new NativeMethods.RECT { Left = 0, Top = 0, Right = widthTwips, Bottom = maxHeightTwips };
+                    fmt.rcPage = fmt.rc;
+                    fmt.chrg = new NativeMethods.CHARRANGE { cpMin = 0, cpMax = -1 };
+
+                    NativeMethods.SendMessage(Handle, NativeMethods.EM_FORMATRANGE, IntPtr.Zero, ref fmt);
+                    if (fmt.rc.Bottom > fmt.rc.Top)
+                    {
+                        measuredPx = (int)Math.Ceiling((fmt.rc.Bottom - fmt.rc.Top) * (dpiY / 1440.0));
+                    }
+                }
+                catch { }
+                finally
+                {
+                    try { NativeMethods.SendMessage(Handle, NativeMethods.EM_FORMATRANGE, IntPtr.Zero, IntPtr.Zero); } catch { }
+                    NativeMethods.ReleaseDC(Handle, hdc);
+                }
+            }
+
+            if (measuredPx <= 0)
+            {
+                try
+                {
+                    Point firstPos = GetPositionFromCharIndex(0);
+                    Point lastPos = GetPositionFromCharIndex(Math.Max(0, textLen - 1));
+                    int diffPx = (lastPos.Y - firstPos.Y) + fallbackLineExtraPx;
+                    if (diffPx > 0) measuredPx = diffPx;
+                }
+                catch { }
+            }
+
+            return measuredPx;
         }
     }
 
@@ -7898,9 +8016,9 @@ namespace DshSelect
         private ThemePalette _palette;
         private float _scale = 1f;
 
-        private readonly Panel _contentHost;
+        private readonly DoubleBufferedPanel _contentHost;
         private readonly ModernRichTextBox _rtb;
-        private readonly Panel _footerPanel;
+        private readonly DoubleBufferedPanel _footerPanel;
         private readonly System.Windows.Forms.Timer _animTimer;
         private readonly System.Windows.Forms.Timer _copyFeedbackTimer;
 
@@ -7925,6 +8043,9 @@ namespace DshSelect
         private bool _isError;
         private string _errorMessage;
         private bool _userResized;
+        private bool _inSizeMove;
+        private bool _allowAutoShrinkOnce;
+        private Size _sizeBeforeSizeMove;
         private bool _isPinned;
         private bool _copiedFeedback;
         private bool _wiped;
@@ -7972,10 +8093,13 @@ namespace DshSelect
             KeyPreview = true;
             Opacity = 0.0;
 
-            _contentHost = new Panel
+            Func<Point, bool> isResizeEdge = screenPt => HitTestResizeEdgeScreen(screenPt) != NativeMethods.HTCLIENT;
+
+            _contentHost = new DoubleBufferedPanel
             {
                 Dock = DockStyle.Fill,
-                BackColor = _palette.Surface
+                BackColor = _palette.Surface,
+                ShouldPassThroughHitTest = isResizeEdge
             };
 
             _rtb = new ModernRichTextBox
@@ -7990,14 +8114,16 @@ namespace DshSelect
                 ShortcutsEnabled = true,
                 ScrollBars = RichTextBoxScrollBars.Vertical,
                 BackColor = _palette.Surface,
-                ForeColor = _palette.TextPrimary
+                ForeColor = _palette.TextPrimary,
+                ShouldPassThroughHitTest = isResizeEdge
             };
             _rtb.OnEphemeralCopyCompleted = TriggerCopiedFeedback;
 
             _footerPanel = new DoubleBufferedPanel
             {
                 Dock = DockStyle.Bottom,
-                BackColor = _palette.Surface
+                BackColor = _palette.Surface,
+                ShouldPassThroughHitTest = isResizeEdge
             };
             _footerPanel.Paint += FooterPanel_Paint;
             _footerPanel.MouseMove += FooterPanel_MouseMove;
@@ -8030,10 +8156,28 @@ namespace DshSelect
 
         private sealed class DoubleBufferedPanel : Panel
         {
+            public Func<Point, bool> ShouldPassThroughHitTest;
+
             public DoubleBufferedPanel()
             {
                 DoubleBuffered = true;
                 ResizeRedraw = true;
+            }
+
+            protected override void WndProc(ref Message m)
+            {
+                if (m.Msg == NativeMethods.WM_NCHITTEST && ShouldPassThroughHitTest != null)
+                {
+                    long lp = m.LParam.ToInt64();
+                    int x = (short)(lp & 0xFFFF);
+                    int y = (short)((lp >> 16) & 0xFFFF);
+                    if (ShouldPassThroughHitTest(new Point(x, y)))
+                    {
+                        m.Result = new IntPtr(NativeMethods.HTTRANSPARENT);
+                        return;
+                    }
+                }
+                base.WndProc(ref m);
             }
         }
 
@@ -8042,42 +8186,106 @@ namespace DshSelect
             get
             {
                 var cp = base.CreateParams;
+                // WS_THICKFRAME enables authentic OS 8-direction border resizing while WM_NCCALCSIZE removes thick system chrome
+                cp.Style |= NativeMethods.WS_THICKFRAME;
                 cp.ExStyle |= NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_TOPMOST;
                 cp.ClassStyle |= NativeMethods.CS_DROPSHADOW;
                 return cp;
             }
         }
 
+        public int HitTestResizeEdgeScreen(Point screenPt)
+        {
+            Point pt = PointToClient(screenPt);
+            if (pt.X < 0 || pt.Y < 0 || pt.X >= Width || pt.Y >= Height) return NativeMethods.HTCLIENT;
+
+            // Keep footer action buttons 100% unobstructed
+            if (_footerPanel != null && !_footerPanel.IsDisposed)
+            {
+                Point fpt = _footerPanel.PointToClient(screenPt);
+                if (_footerPanel.ClientRectangle.Contains(fpt) && HitTestFooterButton(fpt) >= 0)
+                {
+                    return NativeMethods.HTCLIENT;
+                }
+            }
+
+            int edge = NativeMethods.Scale(7, _scale);
+            int bottomEdge = NativeMethods.Scale(6, _scale);
+            int corner = NativeMethods.Scale(12, _scale);
+
+            bool left = pt.X < edge;
+            bool right = pt.X >= Width - edge;
+            bool top = pt.Y < edge;
+            bool bottom = pt.Y >= Height - bottomEdge;
+
+            if (pt.X < corner && pt.Y < corner && (left || top)) return NativeMethods.HTTOPLEFT;
+            if (pt.X >= Width - corner && pt.Y < corner && (right || top)) return NativeMethods.HTTOPRIGHT;
+            if (pt.X < corner && pt.Y >= Height - corner && (left || bottom)) return NativeMethods.HTBOTTOMLEFT;
+            if (pt.X >= Width - corner && pt.Y >= Height - corner && (right || bottom)) return NativeMethods.HTBOTTOMRIGHT;
+            if (left) return NativeMethods.HTLEFT;
+            if (right) return NativeMethods.HTRIGHT;
+            if (top) return NativeMethods.HTTOP;
+            if (bottom) return NativeMethods.HTBOTTOM;
+            return NativeMethods.HTCLIENT;
+        }
+
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == NativeMethods.WM_NCCALCSIZE && m.WParam != IntPtr.Zero)
+            {
+                m.Result = IntPtr.Zero;
+                return;
+            }
             if (m.Msg == NativeMethods.WM_NCHITTEST)
             {
-                int grip = NativeMethods.Scale(6, _scale);
-                int x = (short)(m.LParam.ToInt64() & 0xFFFF);
-                int y = (short)((m.LParam.ToInt64() >> 16) & 0xFFFF);
-                Point pt = PointToClient(new Point(x, y));
-
-                bool left = pt.X <= grip;
-                bool right = pt.X >= Width - grip;
-                bool top = pt.Y <= grip;
-                bool bottom = pt.Y >= Height - grip;
-
-                if (top && left) { m.Result = new IntPtr(NativeMethods.HTTOPLEFT); return; }
-                if (top && right) { m.Result = new IntPtr(NativeMethods.HTTOPRIGHT); return; }
-                if (bottom && left) { m.Result = new IntPtr(NativeMethods.HTBOTTOMLEFT); return; }
-                if (bottom && right) { m.Result = new IntPtr(NativeMethods.HTBOTTOMRIGHT); return; }
-                if (left) { m.Result = new IntPtr(NativeMethods.HTLEFT); return; }
-                if (right) { m.Result = new IntPtr(NativeMethods.HTRIGHT); return; }
-                if (top) { m.Result = new IntPtr(NativeMethods.HTTOP); return; }
-                if (bottom) { m.Result = new IntPtr(NativeMethods.HTBOTTOM); return; }
+                long lp = m.LParam.ToInt64();
+                int x = (short)(lp & 0xFFFF);
+                int y = (short)((lp >> 16) & 0xFFFF);
+                int ht = HitTestResizeEdgeScreen(new Point(x, y));
+                if (ht != NativeMethods.HTCLIENT)
+                {
+                    m.Result = new IntPtr(ht);
+                    return;
+                }
             }
             base.WndProc(ref m);
+        }
+
+        protected override void OnResizeBegin(EventArgs e)
+        {
+            base.OnResizeBegin(e);
+            _inSizeMove = true;
+            _sizeBeforeSizeMove = Size;
+            _miniTip.HideTip();
+            UpdateSizeLimitsForCurrentScreen();
         }
 
         protected override void OnResizeEnd(EventArgs e)
         {
             base.OnResizeEnd(e);
-            _userResized = true;
+            _inSizeMove = false;
+            // Moving (dragging) a window also raises OnResizeEnd; only lock out auto-height if Size actually changed
+            if (Size != _sizeBeforeSizeMove)
+            {
+                _userResized = true;
+            }
+            else if (!_userResized && _hasTextDelta && Math.Abs(_targetAutoHeight - Height) > 1 && !_animTimer.Enabled)
+            {
+                _animTimer.Start();
+            }
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            if (!_wiped && !_userResized && _hasTextDelta)
+            {
+                ComputeTargetAutoHeight(false);
+                if (Math.Abs(_targetAutoHeight - Height) > 1 && !_animTimer.Enabled)
+                {
+                    _animTimer.Start();
+                }
+            }
         }
 
         protected override void OnResize(EventArgs e)
@@ -8144,25 +8352,37 @@ namespace DshSelect
             }
         }
 
+        private void UpdateSizeLimitsForCurrentScreen()
+        {
+            Point center = new Point(Left + Math.Max(1, Width) / 2, Top + Math.Max(1, Height) / 2);
+            var area = Screen.FromPoint(center).WorkingArea;
+            int minW = NativeMethods.Scale(260, _scale);
+            int minH = NativeMethods.Scale(106, _scale);
+            int maxW = Math.Max(NativeMethods.Scale(820, _scale), area.Width - 24);
+            int maxH = Math.Max(NativeMethods.Scale(700, _scale), area.Height - 24);
+            MinimumSize = new Size(minW, minH);
+            MaximumSize = new Size(maxW, maxH);
+        }
+
         private void ApplyScaleAndTheme()
         {
             _scale = NativeMethods.GetDpiScale(Handle);
             _palette = new ThemePalette(_config.ResolveDarkMode());
 
             BackColor = _palette.Surface;
+            Padding = new Padding(1);
             _contentHost.BackColor = _palette.Surface;
             _contentHost.Padding = new Padding(
-                NativeMethods.Scale(15, _scale),
-                NativeMethods.Scale(12, _scale),
+                NativeMethods.Scale(14, _scale),
                 NativeMethods.Scale(11, _scale),
+                NativeMethods.Scale(10, _scale),
                 NativeMethods.Scale(6, _scale)
             );
             _footerPanel.BackColor = _palette.Surface;
-            _footerPanel.Height = NativeMethods.Scale(38, _scale);
+            _footerPanel.Height = NativeMethods.Scale(37, _scale);
             _rtb.ApplyTheme(_palette);
 
-            MinimumSize = new Size(NativeMethods.Scale(260, _scale), NativeMethods.Scale(106, _scale));
-            MaximumSize = new Size(NativeMethods.Scale(760, _scale), NativeMethods.Scale(680, _scale));
+            UpdateSizeLimitsForCurrentScreen();
 
             NativeMethods.ApplyWindowChrome(Handle, _palette);
             UpdateFooterButtonRects();
@@ -8229,8 +8449,10 @@ namespace DshSelect
             _fadeSettleTicks = 0;
             _shimmerTick = 0;
             _pulsePhase = 0;
+            bool hadContentBefore = _hasTextDelta;
             _hasTextDelta = false;
             _hasReasoningDelta = false;
+            _allowAutoShrinkOnce = hadContentBefore && !_userResized;
             _isStreaming = true;
             _isError = false;
             _errorMessage = null;
@@ -8280,6 +8502,11 @@ namespace DshSelect
                 _fadeSettleTicks = 1;
                 RenderTextSnapshot(_fullBuffer.ToString(), 4, true);
                 _lastRtfRenderTick = Environment.TickCount;
+            }
+            if (!_userResized && _hasTextDelta)
+            {
+                ComputeTargetAutoHeight(_allowAutoShrinkOnce);
+                _allowAutoShrinkOnce = false;
             }
             _footerPanel.Invalidate();
             if (!_animTimer.Enabled) _animTimer.Start();
@@ -8375,14 +8602,16 @@ namespace DshSelect
                 }
             }
 
-            // 4. Smooth eased height growth
-            if (!_userResized && _targetAutoHeight > Height + 1)
+            // 4. Smooth eased height growth (and single settle shrink after refresh if response is shorter)
+            if (!_userResized && !_inSizeMove && Math.Abs(_targetAutoHeight - Height) > 1)
             {
                 int diff = _targetAutoHeight - Height;
-                int delta = Math.Max(2, (int)Math.Ceiling(diff * 0.35));
-                int nextH = Math.Min(_targetAutoHeight, Height + delta);
-                ApplyClampedHeight(nextH);
-                needsMoreFrames = true;
+                int step = Math.Abs(diff) <= 3 ? Math.Abs(diff) : Math.Max(3, (int)Math.Ceiling(Math.Abs(diff) * 0.38));
+                int nextH = diff > 0 ? Math.Min(_targetAutoHeight, Height + step) : Math.Max(_targetAutoHeight, Height - step);
+                if (ApplyClampedHeight(nextH) && Math.Abs(_targetAutoHeight - Height) > 1)
+                {
+                    needsMoreFrames = true;
+                }
             }
 
             if (!needsMoreFrames)
@@ -8434,27 +8663,29 @@ namespace DshSelect
                 _rtb.SetRedraw(true);
             }
 
-            if (measureHeight && _hasTextDelta)
+            if (measureHeight && (_hasTextDelta || _isError))
             {
-                ComputeTargetAutoHeight();
+                ComputeTargetAutoHeight(false);
             }
         }
 
-        private void ComputeTargetAutoHeight()
+        private void ComputeTargetAutoHeight(bool allowShrink)
         {
             try
             {
-                int textLen = _rtb.TextLength;
-                if (textLen <= 0) return;
-                Point lastPos = _rtb.GetPositionFromCharIndex(Math.Max(0, textLen - 1));
+                int fallbackW = Math.Max(80, Width - Padding.Horizontal - _contentHost.Padding.Horizontal);
                 int lineExtra = NativeMethods.Scale(_config.FontSize + 10, _scale);
-                int desiredContentH = lastPos.Y + lineExtra;
-                int desiredTotalH = desiredContentH + _contentHost.Padding.Vertical + _footerPanel.Height + NativeMethods.Scale(6, _scale);
+                int desiredContentH = _rtb.MeasureContentHeightPx(fallbackW, lineExtra);
+                if (desiredContentH <= 0) return;
+
+                int desiredTotalH = desiredContentH + Padding.Vertical + _contentHost.Padding.Vertical + _footerPanel.Height + NativeMethods.Scale(8, _scale);
+                Point center = new Point(Left + Math.Max(1, Width) / 2, Top + Math.Max(1, Height) / 2);
+                var area = Screen.FromPoint(center).WorkingArea;
 
                 int minH = NativeMethods.Scale(110, _scale);
-                int maxAutoH = NativeMethods.Scale(430, _scale);
+                int maxAutoH = Math.Min(NativeMethods.Scale(520, _scale), Math.Max(minH, (int)(area.Height * 0.68)));
                 int clampedH = Math.Max(minH, Math.Min(maxAutoH, desiredTotalH));
-                if (clampedH > _targetAutoHeight)
+                if (allowShrink || clampedH > _targetAutoHeight)
                 {
                     _targetAutoHeight = clampedH;
                 }
@@ -8462,9 +8693,10 @@ namespace DshSelect
             catch { }
         }
 
-        private void ApplyClampedHeight(int nextH)
+        private bool ApplyClampedHeight(int nextH)
         {
-            var area = Screen.FromPoint(Location).WorkingArea;
+            Point center = new Point(Left + Math.Max(1, Width) / 2, Top + Math.Max(1, Height) / 2);
+            var area = Screen.FromPoint(center).WorkingArea;
             int minH = NativeMethods.Scale(110, _scale);
             int nextY = Top;
             if (nextY + nextH > area.Bottom - 10)
@@ -8473,14 +8705,21 @@ namespace DshSelect
             }
             int maxAvailable = area.Bottom - 10 - nextY;
             nextH = Math.Min(nextH, Math.Max(minH, maxAvailable));
+            int prevH = Height;
             SetBounds(Left, nextY, Width, nextH);
+            if (Height == prevH)
+            {
+                _targetAutoHeight = Height;
+                return false;
+            }
+            return true;
         }
 
         private void UpdateFooterButtonRects()
         {
             int btnSize = NativeMethods.Scale(24, _scale);
             int gap = NativeMethods.Scale(5, _scale);
-            int rightPad = NativeMethods.Scale(11, _scale);
+            int rightPad = NativeMethods.Scale(12, _scale);
             int topY = (_footerPanel.Height - btnSize) / 2;
 
             int pinX = _footerPanel.Width - rightPad - btnSize;
@@ -8685,7 +8924,7 @@ namespace DshSelect
             _fadeInProgress = 1f;
             Opacity = 1.0;
             RenderTextSnapshot(markdown, 0, true);
-            ComputeTargetAutoHeight();
+            ComputeTargetAutoHeight(true);
             if (_targetAutoHeight > Height)
             {
                 Height = _targetAutoHeight;

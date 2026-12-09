@@ -1815,6 +1815,11 @@ assert.equal([...helperSentLines].reverse().find((m) => m.type === "config").dsh
   assert.ok(nativeSource.includes("RebuildTemplateDropdownRows("), "Native settings must use grouped template dropdown");
   assert.ok(nativeSource.includes("_tplNameBox.Font = null;"), "Native settings must detach _tplNameBox.Font before disposing old font");
   assert.equal(nativeSource.includes("_templatePillRects"), false, "Legacy native template pill rects must be removed");
+  assert.ok(nativeSource.includes("MeasureContentHeightPx("), "ModernRichTextBox must synchronously measure RTF height via EM_FORMATRANGE");
+  assert.ok(nativeSource.includes("EM_FORMATRANGE"), "Native helper must declare EM_FORMATRANGE for accurate auto-height");
+  assert.ok(nativeSource.includes("ShouldPassThroughHitTest"), "ResultWindowForm children must forward edge WM_NCHITTEST via HTTRANSPARENT");
+  assert.ok(nativeSource.includes("WS_THICKFRAME"), "ResultWindowForm must include WS_THICKFRAME for native 8-direction resizing");
+  assert.ok(nativeSource.includes("Size != _sizeBeforeSizeMove"), "Moving ResultWindowForm without resizing must not lock out auto-height");
 }
 
 } finally {
