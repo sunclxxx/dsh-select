@@ -192,8 +192,8 @@ namespace DshSelect
             _send(new Dictionary<string, object> { { "type", "cancel" }, { "requestId", _requestId } });
             _stopped = true;
             _isStreaming = false;
-            _revealedLength = _fullBuffer.Length;
-            RenderTextSnapshot(_hasTextDelta ? _fullBuffer.ToString() : "已停止生成，可点击刷新重试。", 0, true);
+            _renderTimer.Stop();
+            RenderCurrent();
             Status("已停止 · 本轮未加入对话");
             UpdateCommands();
         }

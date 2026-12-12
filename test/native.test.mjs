@@ -7,6 +7,7 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { compileNative } from "../lib/runtime-builder.js";
+import { getDshHomeDir } from "../lib/defaults.js";
 
 test("native build cache tracks every module and the shared templates", {
   skip: process.platform !== "win32", timeout: 100000
@@ -54,6 +55,7 @@ test("native Windows helper", {
     await compileNative(exe, ["/main:DshSelect.NativeChecks", checks]);
     const run = (args) => promisify(execFile)(exe, args, { windowsHide: true, timeout: 15000 });
     await t.test("embedded templates, partial output, cancellation and clipboard guards", () => run(["window"]));
+    await t.test("preview stays idle while waiting and batches streaming updates", () => run(["render"]));
     await t.test("Windows UI Automation reads selections and excludes carets and passwords", () => run(["selection"]));
     await t.test("Win32 clipboard round trip on a private window station", async (t) => {
       try {
@@ -65,5 +67,26 @@ test("native Windows helper", {
     });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("WebView2 reads the selected paragraph when keyboard focus stays on a button", {
+  skip: process.platform !== "win32", timeout: 100000
+}, async (t) => {
+  const sdk = process.env.DSH_SELECT_WEBVIEW2_DIR || path.join(getDshHomeDir(), "dsh-webdesk");
+  const names = ["Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll"];
+  if (!names.every(name => fs.existsSync(path.join(sdk, name)))) {
+    return t.skip("Optional WebView2 test SDK not installed");
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-select-webview-"));
+  try {
+    const exe = path.join(dir, "WebSelectionChecks.exe");
+    for (const name of names) fs.copyFileSync(path.join(sdk, name), path.join(dir, name));
+    await compileNative(exe, ["/main:DshSelect.WebSelectionChecks",
+      fileURLToPath(new URL("./WebSelectionChecks.cs", import.meta.url)),
+      ...names.slice(0, 2).map(name => "/r:" + path.join(dir, name))]);
+    await promisify(execFile)(exe, [], { windowsHide: true, timeout: 15000 });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
   }
 });

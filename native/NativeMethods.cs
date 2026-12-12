@@ -30,10 +30,11 @@ namespace DshSelect
 
         public const int WM_NCCALCSIZE = 0x0083;
         public const int WM_NCHITTEST = 0x0084;
+        public const int WM_NCPAINT = 0x0085;
+        public const int WM_NCACTIVATE = 0x0086;
         public const int WM_NCLBUTTONDOWN = 0x00A1;
         public const int WM_MOUSEACTIVATE = 0x0021;
         public const int WM_SETREDRAW = 0x000B;
-        public const int WM_ERASEBKGND = 0x0014;
         public const int WM_COPY = 0x0301;
 
         public const int WS_THICKFRAME = 0x00040000;
@@ -101,10 +102,6 @@ namespace DshSelect
         public const int EM_FORMATRANGE = 0x0439;
         public const int EM_GETSCROLLPOS = 0x04DD;
         public const int EM_SETSCROLLPOS = 0x04DE;
-
-        public const uint RDW_INVALIDATE = 0x0001;
-        public const uint RDW_UPDATENOW = 0x0100;
-        public const uint RDW_ALLCHILDREN = 0x0080;
 
         private const int DWMWA_USE_IMMERSIVE_DARK_MODE_OLD = 19;
         private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
@@ -240,6 +237,17 @@ namespace DshSelect
         public static extern IntPtr GetForegroundWindow();
 
         [DllImport("user32.dll")]
+        private static extern IntPtr WindowFromPoint(POINT pt);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetAncestor(IntPtr window, uint mode);
+
+        public static IntPtr RootAt(POINT pt)
+        {
+            return GetAncestor(WindowFromPoint(pt), 2); // GA_ROOT, including embedded web views
+        }
+
+        [DllImport("user32.dll")]
         public static extern bool SetForegroundWindow(IntPtr hWnd);
 
         [DllImport("user32.dll")]
@@ -300,9 +308,6 @@ namespace DshSelect
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
-
-        [DllImport("user32.dll")]
-        public static extern bool RedrawWindow(IntPtr hWnd, IntPtr lprcUpdate, IntPtr hrgnUpdate, uint flags);
 
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);

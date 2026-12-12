@@ -10,13 +10,7 @@ using System.Windows.Forms;
 
 namespace DshSelect
 {
-    /// <summary>
-    /// Minimalist ephemeral result window:
-    /// - Beautified tight typography + silky fade-in & streaming text reveal motion
-    /// - Bottom-left: dsh-lite black pixel-art DeepSeek whale
-    /// - Bottom-right: exact 3 black pixel-art buttons (Copy, Refresh, Pin)
-    /// - Unpinned: clicking outside or Esc closes and immediately wipes memory
-    /// </summary>
+    // Stream updates in batches. A waiting window has no repaint timer.
     internal sealed partial class ResultWindowForm : Form
     {
         private readonly Action<ResultWindowForm> _onRefreshRequested;
@@ -30,7 +24,7 @@ namespace DshSelect
         private readonly DoubleBufferedPanel _contentHost;
         private readonly ModernRichTextBox _rtb;
         private readonly DoubleBufferedPanel _footerPanel;
-        private readonly System.Windows.Forms.Timer _animTimer;
+        private readonly System.Windows.Forms.Timer _renderTimer;
         private readonly System.Windows.Forms.Timer _copyFeedbackTimer;
 
         private string _actionId;
@@ -39,14 +33,8 @@ namespace DshSelect
         private RunModelOverride _runOverride;
         private StringBuilder _fullBuffer = new StringBuilder();
 
-        // Smooth animation state
-        private int _revealedLength;
-        private int _fadeSettleTicks;
-        private int _shimmerTick;
-        private float _fadeInProgress;
-        private int _pulsePhase;
+        private int _renderedLength;
         private int _targetAutoHeight;
-        private long _lastRtfRenderTick;
 
         private bool _hasTextDelta;
         private bool _hasReasoningDelta;
@@ -103,7 +91,6 @@ namespace DshSelect
             TopMost = true;
             DoubleBuffered = true;
             KeyPreview = true;
-            Opacity = 0.0;
 
             Func<Point, bool> isResizeEdge = screenPt => HitTestResizeEdgeScreen(screenPt) != NativeMethods.HTCLIENT;
 
@@ -149,9 +136,18 @@ namespace DshSelect
             Controls.Add(_footerPanel);
             InitConversation();
 
-            // Snappy 60fps animation timer (entrance + shimmer + near-realtime ink fade-in + height easing)
-            _animTimer = new System.Windows.Forms.Timer { Interval = 16 };
-            _animTimer.Tick += AnimTimer_Tick;
+            _renderTimer = new System.Windows.Forms.Timer { Interval = 65 };
+            _renderTimer.Tick += (sender, e) =>
+            {
+                _renderTimer.Stop();
+                if (!_wiped && _isStreaming && _renderedLength < _fullBuffer.Length)
+                    FlushText(false);
+            };
+            _rtb.SelectionChanged += (sender, e) =>
+            {
+                if (!_wiped && _isStreaming && !_rendering && _rtb.SelectionLength == 0 &&
+                    _renderedLength < _fullBuffer.Length) QueueText();
+            };
 
             _copyFeedbackTimer = new System.Windows.Forms.Timer { Interval = 1200 };
             _copyFeedbackTimer.Tick += (s, e) =>
@@ -170,6 +166,17 @@ namespace DshSelect
         private sealed class DoubleBufferedPanel : Panel
         {
             public Func<Point, bool> ShouldPassThroughHitTest;
+
+            protected override CreateParams CreateParams
+            {
+                get
+                {
+                    var cp = base.CreateParams;
+                    // Buffer the native RichEdit child together with its host.
+                    if (Dock == DockStyle.Fill) cp.ExStyle |= 0x02000000; // WS_EX_COMPOSITED
+                    return cp;
+                }
+            }
 
             public DoubleBufferedPanel()
             {
@@ -244,9 +251,17 @@ namespace DshSelect
 
         protected override void WndProc(ref Message m)
         {
-            if (m.Msg == NativeMethods.WM_NCCALCSIZE && m.WParam != IntPtr.Zero)
+            // WS_THICKFRAME is needed for native resizing. The whole window is
+            // client space, including the first row of conversation controls.
+            // Do not let activation redraw the default frame on top of them.
+            if (m.Msg == NativeMethods.WM_NCCALCSIZE || m.Msg == NativeMethods.WM_NCPAINT)
             {
                 m.Result = IntPtr.Zero;
+                return;
+            }
+            if (m.Msg == NativeMethods.WM_NCACTIVATE)
+            {
+                m.Result = new IntPtr(1);
                 return;
             }
             if (m.Msg == NativeMethods.WM_NCHITTEST)
@@ -255,11 +270,8 @@ namespace DshSelect
                 int x = (short)(lp & 0xFFFF);
                 int y = (short)((lp >> 16) & 0xFFFF);
                 int ht = HitTestResizeEdgeScreen(new Point(x, y));
-                if (ht != NativeMethods.HTCLIENT)
-                {
-                    m.Result = new IntPtr(ht);
-                    return;
-                }
+                m.Result = new IntPtr(ht);
+                return;
             }
             base.WndProc(ref m);
         }
@@ -282,23 +294,14 @@ namespace DshSelect
             {
                 _userResized = true;
             }
-            else if (!_userResized && _hasTextDelta && Math.Abs(_targetAutoHeight - Height) > 1 && !_animTimer.Enabled)
-            {
-                _animTimer.Start();
-            }
+            else ApplyAutoHeight();
         }
 
-        protected override void OnShown(EventArgs e)
+        protected override void OnLoad(EventArgs e)
         {
-            base.OnShown(e);
-            if (!_wiped && !_userResized && _hasTextDelta)
-            {
-                ComputeTargetAutoHeight(false);
-                if (Math.Abs(_targetAutoHeight - Height) > 1 && !_animTimer.Enabled)
-                {
-                    _animTimer.Start();
-                }
-            }
+            base.OnLoad(e);
+            if (!_wiped && !_rtb.IsHandleCreated) GC.KeepAlive(_rtb.Handle);
+            if (!_wiped && _rtb.TextLength == 0) RenderCurrent();
         }
 
         protected override void OnResize(EventArgs e)
@@ -408,9 +411,7 @@ namespace DshSelect
             if (_wiped) return;
             _config = config;
             ApplyScaleAndTheme();
-            if (_isError) RenderErrorText();
-            else if (_isStreaming && !_hasTextDelta) RenderShimmerNow();
-            else RenderTextSnapshot(_fullBuffer != null ? _fullBuffer.ToString(0, Math.Min(_revealedLength, _fullBuffer.Length)) : "", 0, true);
+            RenderCurrent();
             _footerPanel.Invalidate();
             Invalidate();
         }
@@ -437,13 +438,10 @@ namespace DshSelect
         public void ShowWindow()
         {
             _shownAtTick = Environment.TickCount;
-            _fadeInProgress = 0.08f;
-            Opacity = 0.08;
             Show();
             NativeMethods.ApplyWindowChrome(Handle, _palette);
             try { NativeMethods.SetForegroundWindow(Handle); } catch { }
             Activate();
-            _animTimer.Start();
         }
 
         public bool ContainsScreenPoint(Point pt)
@@ -462,10 +460,8 @@ namespace DshSelect
             _requestId = newRequestId;
             if (_fullBuffer == null) _fullBuffer = new StringBuilder();
             _fullBuffer.Length = 0;
-            _revealedLength = 0;
-            _fadeSettleTicks = 0;
-            _shimmerTick = 0;
-            _pulsePhase = 0;
+            _renderTimer.Stop();
+            _renderedLength = 0;
             bool hadContentBefore = _hasTextDelta;
             _hasTextDelta = false;
             _hasReasoningDelta = false;
@@ -476,231 +472,111 @@ namespace DshSelect
             UpdateCommands();
             _isError = false;
             _errorMessage = null;
-            RenderShimmerNow();
-            _footerPanel.Invalidate();
-            if (!_animTimer.Enabled) _animTimer.Start();
+            RenderCurrent();
         }
 
         public void AppendReasoning()
         {
-            if (_wiped || !_isStreaming) return;
-            if (!_hasReasoningDelta && !_hasTextDelta)
-            {
-                _hasReasoningDelta = true;
-                RenderShimmerNow();
-            }
+            if (_wiped || !_isStreaming || _hasReasoningDelta || _hasTextDelta) return;
+            _hasReasoningDelta = true;
+            RenderCurrent();
         }
 
         public void AppendDelta(string text)
         {
             if (_wiped || !_isStreaming || string.IsNullOrEmpty(text)) return;
-            bool isFirst = !_hasTextDelta;
+            bool first = !_hasTextDelta;
             _hasTextDelta = true;
             _fullBuffer.Append(text);
-            if (isFirst)
-            {
-                // Paint the very first token immediately with zero timer delay to minimize perceived TTFT
-                _revealedLength = _fullBuffer.Length;
-                _fadeSettleTicks = 2;
-                RenderTextSnapshot(_fullBuffer.ToString(), 6, false);
-                _lastRtfRenderTick = Environment.TickCount;
-            }
-            if (!_animTimer.Enabled) _animTimer.Start();
+            if (first) FlushText(true);
+            else QueueText();
+        }
+
+        private void QueueText()
+        {
+            if (_renderTimer.Enabled) return;
+            _renderTimer.Interval = _fullBuffer.Length > 4000 ? 140 : 65;
+            _renderTimer.Start();
+        }
+
+        private void FlushText(bool force)
+        {
+            if (!force && _rtb.SelectionLength > 0) return;
+            RenderCurrent();
         }
 
         public void MarkDone()
         {
             if (_wiped) return;
+            _renderTimer.Stop();
             _isStreaming = false;
             UpdateCommands();
-            if (!_hasTextDelta)
+            if (!_hasTextDelta || _renderedLength != _fullBuffer.Length) FlushText(true);
+            else if (_allowAutoShrinkOnce && !_userResized)
             {
-                RenderTextSnapshot("", 0, true);
+                ComputeTargetAutoHeight(true);
+                ApplyAutoHeight();
             }
-            else if (_revealedLength < _fullBuffer.Length)
-            {
-                _revealedLength = _fullBuffer.Length;
-                _fadeSettleTicks = 1;
-                RenderTextSnapshot(_fullBuffer.ToString(), 4, true);
-                _lastRtfRenderTick = Environment.TickCount;
-            }
-            if (!_userResized && _hasTextDelta)
-            {
-                ComputeTargetAutoHeight(_allowAutoShrinkOnce);
-                _allowAutoShrinkOnce = false;
-            }
-            _footerPanel.Invalidate();
-            if (!_animTimer.Enabled) _animTimer.Start();
+            _allowAutoShrinkOnce = false;
         }
 
         public void MarkError(string message)
         {
-            if (_wiped) return;
+            if (_wiped || _stopped) return;
+            _renderTimer.Stop();
             _isStreaming = false;
-            if (_stopped) return;
             _isError = true;
             UpdateCommands();
             _errorMessage = string.IsNullOrWhiteSpace(message) ? "生成失败，请检查 DSH 模型配置" : message.Trim();
-            RenderErrorText();
-            _footerPanel.Invalidate();
+            RenderCurrent();
         }
 
-        private void RenderErrorText()
+        private bool _rendering;
+
+        private void RenderCurrent()
         {
+            if (_wiped || !_rtb.IsHandleCreated || _rendering) return;
+            string body = _fullBuffer.ToString();
             if (!_hasTextDelta)
             {
-                RenderTextSnapshot(_errorMessage, 0, true);
-                return;
+                if (_isError) body = _errorMessage;
+                else if (_stopped) body = "已停止生成，可点击刷新重试。";
+                else if (_isStreaming) body = _hasReasoningDelta ? "思考中…" : "生成中…";
             }
-            string rtf = MarkdownRtfConverter.Convert(_fullBuffer.ToString(), _palette, _config.FontSize, false, 0, _errorMessage);
-            ApplyRtfSmooth(rtf, !_userResized);
-        }
-
-        private void AnimTimer_Tick(object sender, EventArgs e)
-        {
-            if (_wiped) { _animTimer.Stop(); return; }
-            bool needsMoreFrames = false;
-
-            // 1. Cubic ease-out window entrance fade-in
-            if (_fadeInProgress < 1f)
-            {
-                _fadeInProgress = Math.Min(1f, _fadeInProgress + 0.22f);
-                float inv = 1f - _fadeInProgress;
-                Opacity = 1.0 - inv * inv * inv;
-                needsMoreFrames = true;
-            }
-
-            // 2. Smooth monochrome pixel whale pulse while streaming
-            if (_isStreaming)
-            {
-                _pulsePhase = (_pulsePhase + 1) % 28;
-                if (_pulsePhase % 2 == 0)
-                {
-                    _footerPanel.Invalidate(new Rectangle(0, 0, NativeMethods.Scale(44, _scale), _footerPanel.Height));
-                }
-                needsMoreFrames = true;
-            }
-
-            // 3. Text reveal & shimmer animation
-            if (_isError)
-            {
-                // Error already rendered crisply
-            }
-            else if (!_hasTextDelta)
-            {
-                if (_isStreaming)
-                {
-                    _shimmerTick++;
-                    if (_shimmerTick % 2 == 0)
-                    {
-                        RenderShimmerNow();
-                    }
-                    needsMoreFrames = true;
-                }
-            }
-            else
-            {
-                int total = _fullBuffer.Length;
-                if (_revealedLength < total)
-                {
-                    int backlog = total - _revealedLength;
-                    long sincePaint = unchecked(Environment.TickCount - _lastRtfRenderTick);
-                    // On long outputs (>600 chars), coalesce tiny mid-stream RTF rebuilds so RICHEDIT50W stays silky-fast
-                    if (_isStreaming && total > 600 && backlog < 16 && sincePaint < 36)
-                    {
-                        needsMoreFrames = true;
-                    }
-                    else
-                    {
-                        // Near-instant streaming reveal with soft trailing ink fade-in (zero artificial typewriter drag)
-                        int step = backlog <= 32 ? backlog : Math.Max(24, (int)Math.Ceiling(backlog * 0.72));
-                        int nextLen = Math.Min(total, _revealedLength + step);
-                        if (nextLen < total && char.IsHighSurrogate(_fullBuffer[nextLen - 1]))
-                        {
-                            nextLen++;
-                        }
-                        _revealedLength = nextLen;
-                        _fadeSettleTicks = 2;
-                        RenderTextSnapshot(_fullBuffer.ToString(0, _revealedLength), 6, false);
-                        _lastRtfRenderTick = Environment.TickCount;
-                        needsMoreFrames = true;
-                    }
-                }
-                else if (_fadeSettleTicks > 0)
-                {
-                    _fadeSettleTicks--;
-                    int fadeChars = _fadeSettleTicks * 3;
-                    RenderTextSnapshot(_fullBuffer.ToString(0, _revealedLength), fadeChars, _fadeSettleTicks == 0);
-                    _lastRtfRenderTick = Environment.TickCount;
-                    needsMoreFrames = true;
-                }
-            }
-
-            // 4. Smooth eased height growth (and single settle shrink after refresh if response is shorter)
-            if (!_userResized && !_inSizeMove && Math.Abs(_targetAutoHeight - Height) > 1)
-            {
-                int diff = _targetAutoHeight - Height;
-                int step = Math.Abs(diff) <= 3 ? Math.Abs(diff) : Math.Max(3, (int)Math.Ceiling(Math.Abs(diff) * 0.38));
-                int nextH = diff > 0 ? Math.Min(_targetAutoHeight, Height + step) : Math.Max(_targetAutoHeight, Height - step);
-                if (ApplyClampedHeight(nextH) && Math.Abs(_targetAutoHeight - Height) > 1)
-                {
-                    needsMoreFrames = true;
-                }
-            }
-
-            if (!needsMoreFrames)
-            {
-                _animTimer.Stop();
-            }
-        }
-
-        private void RenderShimmerNow()
-        {
-            if (_wiped || !_rtb.IsHandleCreated) return;
-            string status = _hasReasoningDelta ? "思考中…" : "生成中…";
-            string rtf = MarkdownRtfConverter.ConvertShimmerStatus(status, _palette, _config.FontSize, _shimmerTick / 2);
-            ApplyRtfSmooth(rtf, false);
-        }
-
-        private void RenderTextSnapshot(string visibleText, int trailingFadeChars, bool force)
-        {
-            if (_wiped || !_rtb.IsHandleCreated) return;
-            if (!force && _rtb.SelectionLength > 0) return;
-
-            string rtf = MarkdownRtfConverter.Convert(visibleText, _palette, _config.FontSize, _isError, trailingFadeChars);
-            ApplyRtfSmooth(rtf, !_userResized);
-        }
-
-        private void ApplyRtfSmooth(string rtf, bool measureHeight)
-        {
+            string rtf = MarkdownRtfConverter.Convert(body, _palette, _config.FontSize,
+                _isError && !_hasTextDelta, _isError && _hasTextDelta ? _errorMessage : null);
             var prevScroll = _rtb.GetScrollPosPoint();
             int prevSelStart = _rtb.SelectionStart;
             int prevSelLen = _rtb.SelectionLength;
-
+            _rendering = true;
             _rtb.SetRedraw(false);
             try
             {
                 _rtb.Rtf = rtf;
+                _renderedLength = _fullBuffer.Length;
                 if (prevSelLen > 0 && prevSelStart + prevSelLen <= _rtb.TextLength)
-                {
                     _rtb.Select(prevSelStart, prevSelLen);
-                }
                 else
-                {
                     _rtb.Select(0, 0);
-                }
                 _rtb.SetScrollPosPoint(prevScroll);
+                if (!_userResized && (_hasTextDelta || _isError))
+                {
+                    ComputeTargetAutoHeight(!_isStreaming && _allowAutoShrinkOnce);
+                    ApplyAutoHeight();
+                }
             }
-            catch { }
+            catch (ArgumentException) { _rtb.Text = body; }
             finally
             {
                 _rtb.SetRedraw(true);
+                _rendering = false;
             }
+        }
 
-            if (measureHeight && (_hasTextDelta || _isError))
-            {
-                ComputeTargetAutoHeight(false);
-            }
+        private void ApplyAutoHeight()
+        {
+            if (_wiped || _userResized || _inSizeMove || _targetAutoHeight == 0) return;
+            if (Math.Abs(_targetAutoHeight - Height) > 1) ApplyClampedHeight(_targetAutoHeight);
         }
 
         private void ComputeTargetAutoHeight(bool allowShrink)
@@ -727,7 +603,7 @@ namespace DshSelect
             catch { }
         }
 
-        private bool ApplyClampedHeight(int nextH)
+        private void ApplyClampedHeight(int nextH)
         {
             Point center = new Point(Left + Math.Max(1, Width) / 2, Top + Math.Max(1, Height) / 2);
             var area = Screen.FromPoint(center).WorkingArea;
@@ -739,14 +615,8 @@ namespace DshSelect
             }
             int maxAvailable = area.Bottom - 10 - nextY;
             nextH = Math.Min(nextH, Math.Max(minH, maxAvailable));
-            int prevH = Height;
             SetBounds(Left, nextY, Width, nextH);
-            if (Height == prevH)
-            {
-                _targetAutoHeight = Height;
-                return false;
-            }
-            return true;
+            _targetAutoHeight = Height;
         }
 
         private void UpdateFooterButtonRects()
@@ -869,7 +739,6 @@ namespace DshSelect
                 g.DrawLine(sepPen, NativeMethods.Scale(12, _scale), 0, _footerPanel.Width - NativeMethods.Scale(12, _scale), 0);
             }
 
-            // Bottom-left: exact 1:1 dsh-lite black pixel-art DeepSeek whale ONLY (monochrome breathing while streaming)
             int whaleSize = NativeMethods.Scale(20, _scale);
             var whaleRect = new Rectangle(
                 NativeMethods.Scale(12, _scale),
@@ -877,16 +746,7 @@ namespace DshSelect
                 whaleSize,
                 whaleSize
             );
-            Color primary = _palette.PixelInk;
-            Color mid = _palette.PixelMid;
-            if (_isStreaming)
-            {
-                float wave = (float)(0.5 - 0.5 * Math.Cos(_pulsePhase * Math.PI * 2.0 / 28.0));
-                float t = 1.0f - wave * 0.55f;
-                primary = ThemePalette.Blend(_palette.Surface, _palette.PixelInk, t);
-                mid = ThemePalette.Blend(_palette.Surface, _palette.PixelMid, t);
-            }
-            PixelIcons.DrawWhale(g, whaleRect, primary, mid);
+            PixelIcons.DrawWhale(g, whaleRect, _palette.PixelInk, _palette.PixelMid);
             if (SelectionTruncated || !string.IsNullOrEmpty(_status))
             {
                 int left = whaleRect.Right + NativeMethods.Scale(6, _scale);
@@ -967,10 +827,7 @@ namespace DshSelect
             _hasTextDelta = true;
             _fullBuffer.Length = 0;
             _fullBuffer.Append(markdown);
-            _revealedLength = _fullBuffer.Length;
-            _fadeInProgress = 1f;
-            Opacity = 1.0;
-            RenderTextSnapshot(markdown, 0, true);
+            RenderCurrent();
             ComputeTargetAutoHeight(true);
             if (_targetAutoHeight > Height)
             {
@@ -1007,7 +864,7 @@ namespace DshSelect
                 {
                     _wiped = true;
                     DisposeConversation();
-                    try { _animTimer.Stop(); _animTimer.Dispose(); } catch { }
+                    try { _renderTimer.Stop(); _renderTimer.Dispose(); } catch { }
                     try { _copyFeedbackTimer.Stop(); _copyFeedbackTimer.Dispose(); } catch { }
                     try { _miniTip.HideTip(); _miniTip.Dispose(); } catch { }
                     _isStreaming = false;
@@ -1042,7 +899,7 @@ namespace DshSelect
             _wiped = true;
             DisposeConversation();
 
-            try { _animTimer.Stop(); _animTimer.Dispose(); } catch { }
+            try { _renderTimer.Stop(); _renderTimer.Dispose(); } catch { }
             try { _copyFeedbackTimer.Stop(); _copyFeedbackTimer.Dispose(); } catch { }
             try { _miniTip.HideTip(); _miniTip.Dispose(); } catch { }
 

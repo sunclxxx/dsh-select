@@ -21,8 +21,6 @@ namespace DshSelect
         private static extern bool GetGUIThreadInfo(uint id, ref GuiInfo info);
         [DllImport("user32.dll")]
         private static extern bool IsWindowEnabled(IntPtr window);
-        [DllImport("user32.dll")]
-        private static extern IntPtr GetAncestor(IntPtr window, uint mode);
         [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
         private static extern int GetStyle(IntPtr window, int index);
         [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode)]
@@ -67,7 +65,7 @@ namespace DshSelect
         private bool Unchanged()
         {
             uint pid;
-            if (_used || !IsWindowEnabled(_edit) || GetAncestor(_edit, 2) != _root ||
+            if (_used || !IsWindowEnabled(_edit) || NativeMethods.GetAncestor(_edit, 2) != _root ||
                 NativeMethods.GetWindowThreadProcessId(_edit, out pid) == 0 || pid == 0 || pid != _pid) return false;
             // ES_PASSWORD, ES_READONLY, ES_NUMBER, ES_UPPERCASE, ES_LOWERCASE
             return (GetStyle(_edit, -16) & 0x2838) == 0 && Query(_edit, 0x00D2) == 0 && Query(_edit, 0x00B0) == _range;

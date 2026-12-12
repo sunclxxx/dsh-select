@@ -10,12 +10,7 @@ using System.Windows.Forms;
 
 namespace DshSelect
 {
-    /// <summary>
-    /// Editorial-grade compact Markdown-to-RTF converter with:
-    /// - True px-to-pt sizing (13px -> 9.75pt / \fs20)
-    /// - Tight, balanced optical line spacing (\sl242\slmult1)
-    /// - Trailing ink fade-in ramp (6 opacity steps) & status shimmer wave
-    /// </summary>
+    // Compact Markdown rendering for the result window and offline preview.
     internal static class MarkdownRtfConverter
     {
         private static string ColorToRtf(Color c)
@@ -64,13 +59,7 @@ namespace DshSelect
             return Math.Max(16, Math.Min(28, (int)Math.Round(pt * 2.0)));
         }
 
-        private static void AppendInlineWithFade(
-            StringBuilder sb,
-            string line,
-            int baseHalfPts,
-            ref int visibleOffset,
-            int fadeStartOffset,
-            int fadeLen)
+        private static void AppendInline(StringBuilder sb, string line, int baseHalfPts)
         {
             int i = 0;
             int len = line.Length;
@@ -84,7 +73,7 @@ namespace DshSelect
                     {
                         string code = line.Substring(i + 1, end - i - 1);
                         sb.Append("{\\f1\\fs").Append(Math.Max(15, baseHalfPts - 1)).Append("\\cf3\\b ");
-                        AppendRunWithFade(sb, code, 3, ref visibleOffset, fadeStartOffset, fadeLen);
+                        AppendEscaped(sb, code);
                         sb.Append('}');
                         i = end + 1;
                         continue;
@@ -98,7 +87,7 @@ namespace DshSelect
                     if (end > i + 2)
                     {
                         sb.Append("{\\b ");
-                        AppendInlineWithFade(sb, line.Substring(i + 2, end - i - 2), baseHalfPts, ref visibleOffset, fadeStartOffset, fadeLen);
+                        AppendInline(sb, line.Substring(i + 2, end - i - 2), baseHalfPts);
                         sb.Append('}');
                         i = end + 2;
                         continue;
@@ -112,7 +101,7 @@ namespace DshSelect
                     if (end > i + 1 && line[end - 1] != ' ')
                     {
                         sb.Append("{\\i ");
-                        AppendRunWithFade(sb, line.Substring(i + 1, end - i - 1), 1, ref visibleOffset, fadeStartOffset, fadeLen);
+                        AppendEscaped(sb, line.Substring(i + 1, end - i - 1));
                         sb.Append('}');
                         i = end + 1;
                         continue;
@@ -124,54 +113,9 @@ namespace DshSelect
                 {
                     next++;
                 }
-                AppendRunWithFade(sb, line.Substring(i, next - i), 1, ref visibleOffset, fadeStartOffset, fadeLen);
+                AppendEscaped(sb, line.Substring(i, next - i));
                 i = next;
             }
-        }
-
-        private static void AppendRunWithFade(
-            StringBuilder sb,
-            string segment,
-            int normalCf,
-            ref int visibleOffset,
-            int fadeStartOffset,
-            int fadeLen)
-        {
-            if (string.IsNullOrEmpty(segment)) return;
-            if (fadeLen <= 0 || visibleOffset + segment.Length <= fadeStartOffset)
-            {
-                AppendEscaped(sb, segment);
-                visibleOffset += segment.Length;
-                return;
-            }
-
-            int lastCf = normalCf;
-            for (int i = 0; i < segment.Length; i++)
-            {
-                int pos = visibleOffset + i;
-                int cf = normalCf;
-                if (pos >= fadeStartOffset)
-                {
-                    // Map position inside trailing fade window to color indices 6..11 (88% -> 18% ink)
-                    int dist = pos - fadeStartOffset;
-                    float ratio = fadeLen <= 1 ? 1f : (float)dist / (fadeLen - 1);
-                    int step = (int)Math.Round(ratio * 5f); // 0 = nearly full, 5 = faintest
-                    if (step < 0) step = 0;
-                    if (step > 5) step = 5;
-                    cf = 6 + step;
-                }
-                if (cf != lastCf)
-                {
-                    sb.Append("\\cf").Append(cf).Append(' ');
-                    lastCf = cf;
-                }
-                AppendEscapedChar(sb, segment[i]);
-            }
-            if (lastCf != normalCf)
-            {
-                sb.Append("\\cf").Append(normalCf).Append(' ');
-            }
-            visibleOffset += segment.Length;
         }
 
         private static void AppendColorTable(StringBuilder sb, ThemePalette palette)
@@ -182,39 +126,7 @@ namespace DshSelect
             sb.Append(ColorToRtf(palette.CodeFg));                              // \cf3
             sb.Append(ColorToRtf(palette.ErrorFg));                             // \cf4
             sb.Append(ColorToRtf(palette.TextSecondary));                       // \cf5
-            // Fade-in ink ramp: \cf6 (88%) -> \cf11 (18%)
-            sb.Append(ColorToRtf(ThemePalette.Blend(palette.Surface, palette.TextPrimary, 0.88f))); // \cf6
-            sb.Append(ColorToRtf(ThemePalette.Blend(palette.Surface, palette.TextPrimary, 0.72f))); // \cf7
-            sb.Append(ColorToRtf(ThemePalette.Blend(palette.Surface, palette.TextPrimary, 0.56f))); // \cf8
-            sb.Append(ColorToRtf(ThemePalette.Blend(palette.Surface, palette.TextPrimary, 0.40f))); // \cf9
-            sb.Append(ColorToRtf(ThemePalette.Blend(palette.Surface, palette.TextPrimary, 0.26f))); // \cf10
-            sb.Append(ColorToRtf(ThemePalette.Blend(palette.Surface, palette.TextPrimary, 0.14f))); // \cf11
-            sb.Append(ColorToRtf(palette.SurfaceSubtle));                       // \cf12 (inline code bg)
             sb.Append("}");
-        }
-
-        public static string ConvertShimmerStatus(string statusText, ThemePalette palette, int fontSizePx, int shimmerTick)
-        {
-            int baseHalfPts = MapPxToHalfPoints(fontSizePx);
-            var sb = new StringBuilder(384);
-            sb.Append(@"{\rtf1\ansi\ansicpg65001\deff0\nouicompat");
-            sb.Append(@"{\fonttbl{\f0\fnil\fcharset134 Microsoft YaHei UI;}}");
-            AppendColorTable(sb, palette);
-            sb.Append("\\viewkind4\\uc1\\pard\\sl240\\slmult1\\sa0\\f0\\fs").Append(baseHalfPts);
-
-            string txt = statusText ?? "";
-            int n = Math.Max(1, txt.Length);
-            double waveCenter = (shimmerTick % (n + 6)) - 2.0;
-
-            for (int i = 0; i < txt.Length; i++)
-            {
-                double dist = Math.Abs(i - waveCenter);
-                int cf = dist < 0.8 ? 1 : (dist < 1.6 ? 6 : (dist < 2.5 ? 8 : 2));
-                sb.Append("\\cf").Append(cf).Append(' ');
-                AppendEscapedChar(sb, txt[i]);
-            }
-            sb.Append("}");
-            return sb.ToString();
         }
 
         public static string Convert(
@@ -222,7 +134,6 @@ namespace DshSelect
             ThemePalette palette,
             int fontSizePx,
             bool isError,
-            int trailingFadeChars,
             string status = null)
         {
             int baseHalfPts = MapPxToHalfPoints(fontSizePx);
@@ -244,10 +155,6 @@ namespace DshSelect
             }
 
             string text = (markdown ?? "").Replace("\r\n", "\n").Replace('\r', '\n');
-            int approxVisibleTotal = EstimateVisibleCharCount(text);
-            int fadeLen = trailingFadeChars > 0 ? Math.Min(trailingFadeChars, approxVisibleTotal) : 0;
-            int fadeStart = Math.Max(0, approxVisibleTotal - fadeLen);
-            int visibleOffset = 0;
 
             sb.Append("\\cf1 ");
             string[] lines = text.Split('\n');
@@ -276,7 +183,7 @@ namespace DshSelect
                 if (inCodeBlock)
                 {
                     sb.Append("\\pard\\li140\\sl206\\slmult1\\sa8\\f1\\fs").Append(codeHalfPts).Append("\\cf3 ");
-                    AppendRunWithFade(sb, line, 3, ref visibleOffset, fadeStart, fadeLen);
+                    AppendEscaped(sb, line);
                     continue;
                 }
 
@@ -284,21 +191,21 @@ namespace DshSelect
                 if (trimmed.StartsWith("### "))
                 {
                     sb.Append("\\pard\\sl208\\slmult1\\sb40\\sa24\\f0\\fs").Append(baseHalfPts + 1).Append("\\cf1{\\b ");
-                    AppendInlineWithFade(sb, trimmed.Substring(4), baseHalfPts + 1, ref visibleOffset, fadeStart, fadeLen);
+                    AppendInline(sb, trimmed.Substring(4), baseHalfPts + 1);
                     sb.Append("}");
                     continue;
                 }
                 if (trimmed.StartsWith("## "))
                 {
                     sb.Append("\\pard\\sl208\\slmult1\\sb50\\sa26\\f0\\fs").Append(baseHalfPts + 2).Append("\\cf1{\\b ");
-                    AppendInlineWithFade(sb, trimmed.Substring(3), baseHalfPts + 2, ref visibleOffset, fadeStart, fadeLen);
+                    AppendInline(sb, trimmed.Substring(3), baseHalfPts + 2);
                     sb.Append("}");
                     continue;
                 }
                 if (trimmed.StartsWith("# "))
                 {
                     sb.Append("\\pard\\sl208\\slmult1\\sb50\\sa30\\f0\\fs").Append(baseHalfPts + 3).Append("\\cf1{\\b ");
-                    AppendInlineWithFade(sb, trimmed.Substring(2), baseHalfPts + 3, ref visibleOffset, fadeStart, fadeLen);
+                    AppendInline(sb, trimmed.Substring(2), baseHalfPts + 3);
                     sb.Append("}");
                     continue;
                 }
@@ -307,7 +214,7 @@ namespace DshSelect
                 if (trimmed.StartsWith("> "))
                 {
                     sb.Append("\\pard\\li150\\sl210\\slmult1\\sa30\\f0\\fs").Append(baseHalfPts).Append("\\cf5 ");
-                    AppendInlineWithFade(sb, trimmed.Substring(2), baseHalfPts, ref visibleOffset, fadeStart, fadeLen);
+                    AppendInline(sb, trimmed.Substring(2), baseHalfPts);
                     continue;
                 }
 
@@ -316,7 +223,7 @@ namespace DshSelect
                 {
                     sb.Append("\\pard\\li180\\fi-130\\sl210\\slmult1\\sa22\\f0\\fs").Append(baseHalfPts).Append("\\cf1 ");
                     sb.Append("\\u8226?  ");
-                    AppendInlineWithFade(sb, trimmed.Substring(2), baseHalfPts, ref visibleOffset, fadeStart, fadeLen);
+                    AppendInline(sb, trimmed.Substring(2), baseHalfPts);
                     continue;
                 }
 
@@ -329,7 +236,7 @@ namespace DshSelect
 
                 // Regular paragraph
                 sb.Append("\\pard\\sl212\\slmult1\\sa36\\f0\\fs").Append(baseHalfPts).Append("\\cf1 ");
-                AppendInlineWithFade(sb, line, baseHalfPts, ref visibleOffset, fadeStart, fadeLen);
+                AppendInline(sb, line, baseHalfPts);
             }
 
             if (!string.IsNullOrEmpty(status))
@@ -341,31 +248,6 @@ namespace DshSelect
             return sb.ToString();
         }
 
-        private static int EstimateVisibleCharCount(string text)
-        {
-            if (string.IsNullOrEmpty(text)) return 0;
-            int count = 0;
-            string[] lines = text.Split('\n');
-            bool inCode = false;
-            foreach (string line in lines)
-            {
-                string t = line.TrimStart();
-                if (t.StartsWith("```")) { inCode = !inCode; continue; }
-                if (inCode) { count += line.Length; continue; }
-                string body = line;
-                if (t.StartsWith("### ")) body = t.Substring(4);
-                else if (t.StartsWith("## ")) body = t.Substring(3);
-                else if (t.StartsWith("# ")) body = t.Substring(2);
-                else if (t.StartsWith("> ") || t.StartsWith("- ") || t.StartsWith("* ") || t.StartsWith("• ")) body = t.Substring(2);
-                // Strip common inline markers for approximate count
-                for (int i = 0; i < body.Length; i++)
-                {
-                    if (body[i] == '*' || body[i] == '`') continue;
-                    count++;
-                }
-            }
-            return count;
-        }
     }
 
     internal sealed class ModernRichTextBox : RichTextBox
@@ -387,7 +269,6 @@ namespace DshSelect
             }
         }
 
-        public bool SuppressErase = false;
         public Action OnEphemeralCopyCompleted;
         public Func<Point, bool> ShouldPassThroughHitTest;
 
@@ -403,11 +284,6 @@ namespace DshSelect
                     m.Result = new IntPtr(NativeMethods.HTTRANSPARENT);
                     return;
                 }
-            }
-            if (SuppressErase && m.Msg == NativeMethods.WM_ERASEBKGND)
-            {
-                m.Result = new IntPtr(1);
-                return;
             }
             if (m.Msg == NativeMethods.WM_COPY)
             {
@@ -462,10 +338,7 @@ namespace DshSelect
             if (IsHandleCreated)
             {
                 NativeMethods.SendMessage(Handle, NativeMethods.WM_SETREDRAW, new IntPtr(enabled ? 1 : 0), IntPtr.Zero);
-                if (enabled)
-                {
-                    NativeMethods.RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, NativeMethods.RDW_INVALIDATE | NativeMethods.RDW_UPDATENOW);
-                }
+                if (enabled) Invalidate(); // Coalesce with pending layout and scroll changes.
             }
         }
 

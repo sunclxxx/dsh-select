@@ -91,7 +91,7 @@ namespace DshSelect
             SendJson(new Dictionary<string, object>
             {
                 { "type", "ready" },
-                { "version", "1.2.0" },
+                { "version", "1.2.1" },
                 { "pid", _ownPid }
             });
             TrimIfIdle();
@@ -378,7 +378,10 @@ namespace DshSelect
                 _mouseDownTracking = true;
                 _downPt = pt;
                 _downTick = tick;
-                _downFgHwnd = NativeMethods.GetForegroundWindow();
+                // The low-level down event can precede activation of the clicked
+                // browser. Anchor to its top-level window and recheck after release.
+                _downFgHwnd = NativeMethods.RootAt(pt);
+                if (_downFgHwnd == IntPtr.Zero) _downFgHwnd = NativeMethods.GetForegroundWindow();
                 if (_downFgHwnd != IntPtr.Zero)
                 {
                     NativeMethods.GetWindowRect(_downFgHwnd, out _downFgRect);
@@ -596,10 +599,23 @@ namespace DshSelect
                     _config.Rules.TryGetValue(app, out rule);
                     if (rule != null && (rule.Trigger == "off" || (shortcut == null && rule.Trigger == "keys"))) return;
                     bool truncated;
-                    string captured = SelectionCapturer.Capture(_config, isTerminal, isExplorer, owner, fgPid, stillCurrent, out truncated, rule != null && rule.NoCopy);
-                    if (string.IsNullOrEmpty(captured) || !stillCurrent()) return;
-                    var origin = truncated || isTerminal || isExplorer || (rule != null && rule.NoReplace)
-                        ? null : SelectionOrigin.Capture(fg);
+                    string route = "unavailable";
+                    string captured = SelectionCapturer.Capture(_config, isTerminal, isExplorer, owner, fgPid,
+                        stillCurrent, out truncated, rule != null && rule.NoCopy,
+                        shortcut == null ? (NativeMethods.POINT?)downPt : null, r => route = r);
+                    if (!stillCurrent()) return;
+                    if (string.IsNullOrEmpty(captured))
+                    {
+                        RunOnUi(() => { if (stillCurrent()) ReportSelection(route); });
+                        return;
+                    }
+                    SelectionOrigin origin = null;
+                    if (route == "focus" && !truncated && !isTerminal && !isExplorer && (rule == null || !rule.NoReplace))
+                    {
+                        // A replacement target is optional. It must never prevent
+                        // translating text from a browser or a disappearing editor.
+                        try { origin = SelectionOrigin.Capture(fg); } catch { }
+                    }
 
                     var anchor = new Point(upPt.X, upPt.Y);
                     RunOnUi(() =>
@@ -611,6 +627,7 @@ namespace DshSelect
                         _sourceApp = app;
                         if (shortcut != null && shortcut != "toolbar") HandleActionSelected(shortcut, captured, anchor, null, truncated);
                         else _toolbar.ShowForSelection(captured, anchor, preferAbove, truncated);
+                        ReportSelection(route);
                     });
                     posted = true;
                 }
@@ -620,6 +637,11 @@ namespace DshSelect
                     if (!posted) Interlocked.CompareExchange(ref _pendingCapture, 0, gen);
                 }
             });
+        }
+
+        private void ReportSelection(string route)
+        {
+            SendJson(new Dictionary<string, object> { { "type", "selectionStatus" }, { "route", route } });
         }
 
         private void HandleActionSelected(string actionId, string selectedText, Point anchor, RunModelOverride runOverride, bool truncated = false)

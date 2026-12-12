@@ -665,6 +665,9 @@ const stateRes = await invokeApi("GET", "/state");
 assert.equal(stateRes.status, 200);
 assert.equal(stateRes.data.catalog.groups.length, 2);
 assert.equal(stateRes.data.runtime.helperRunning, true);
+mockHelperChild.stdout.write(JSON.stringify({ type: "selectionStatus", route: "document" }) + "\n");
+mockHelperChild.stdout.write(JSON.stringify({ type: "selectionStatus", route: "arbitrary selection content" }) + "\n");
+assert.equal((await invokeApi("GET", "/state")).data.runtime.selectionRoute, "document");
 
 // Theme sync preserves "system" against bare resolvedDark fallback
 const keepSys = await invokeApi("POST", "/theme", { resolvedDark: false });

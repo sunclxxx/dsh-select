@@ -310,6 +310,7 @@ namespace DshSelect
             public bool CanCopy;
             public bool IsEditableControl;
             public string SelectedText;
+            public string Route = "focus";
         }
 
         internal static UiaResult ReadElement(AutomationElement focused, int maxChars)
@@ -319,6 +320,7 @@ namespace DshSelect
             object password = focused.GetCurrentPropertyValue(AutomationElement.IsPasswordProperty, true);
             if (password is bool && (bool)password) return null;
             var ct = focused.Current.ControlType;
+            if (ct == ControlType.Edit && !(password is bool)) return null;
             var res = new UiaResult {
                 CanCopy = password is bool,
                 IsEditableControl = ct == ControlType.Edit || ct == ControlType.Document
@@ -330,7 +332,14 @@ namespace DshSelect
                 var tp = patternObj as TextPattern;
                 if (tp != null)
                 {
-                    var ranges = tp.GetSelection();
+                    TextPatternRange[] ranges;
+                    try { ranges = tp.GetSelection(); }
+                    catch (InvalidOperationException)
+                    {
+                        // Some web accessibility nodes expose TextPattern but not selection.
+                        res.CanCopy = false;
+                        return res;
+                    }
                     if (ranges != null && ranges.Length > 0)
                     {
                         var sb = new StringBuilder();
@@ -358,10 +367,72 @@ namespace DshSelect
             return res;
         }
 
+        // Chromium can leave focus on a link, button or pane while the selection
+        // lives on its document. Walk only the local branch, never the page tree.
+        private static UiaResult ReadBranch(AutomationElement element, int limit, Func<bool> current, string route)
+        {
+            if (element == null) return null;
+            var leaf = ReadElement(element, limit);
+            if (leaf == null) return null; // protected edit, including password inputs
+            leaf.Route = route;
+            if (!string.IsNullOrEmpty(leaf.SelectedText) || leaf.IsEditableControl) return leaf;
+
+            var walker = TreeWalker.RawViewWalker;
+            for (int depth = 0; depth < 16 && current(); depth++)
+            {
+                var type = element.Current.ControlType;
+                if (type == ControlType.Window || type == ControlType.ToolBar || type == ControlType.Menu ||
+                    element.Current.NativeWindowHandle != 0) break;
+                element = walker.GetParent(element);
+                if (element == null) break;
+                type = element.Current.ControlType;
+                if (type != ControlType.Edit && type != ControlType.Document) continue;
+                var container = ReadElement(element, limit);
+                if (container == null) return null;
+                container.Route = "document";
+                if (!string.IsNullOrEmpty(container.SelectedText)) return container;
+                // Never turn a collapsed caret into a copy of the entire line.
+                leaf.CanCopy = leaf.CanCopy && container.CanCopy;
+                break;
+            }
+            return leaf;
+        }
+
+        internal static UiaResult ReadSelection(AutomationElement focused, int limit,
+            Func<AutomationElement> elementAtPress, Func<bool> current)
+        {
+            if (!current()) return null;
+            if (focused == null)
+            {
+                // A newly activated web view may not have a focused node yet.
+                // Accept only an explicit range, never synthesize copy here.
+                if (elementAtPress == null) return null;
+                var direct = ReadBranch(elementAtPress(), limit, current, "pointer");
+                if (direct != null) direct.CanCopy = false;
+                return direct;
+            }
+            var result = ReadBranch(focused, limit, current, "focus");
+            if (result == null || !current() || !string.IsNullOrEmpty(result.SelectedText) ||
+                elementAtPress == null) return result;
+
+            // A web view can be a child of a different process. Validate the
+            // top-level HWND at the original press, not the pointer's new position.
+            var target = elementAtPress();
+            if (target == null) return null;
+            if (Automation.Compare(focused, target)) return result;
+            var pointed = ReadBranch(target, limit, current, "pointer");
+            if (pointed == null) return null;
+            if (!string.IsNullOrEmpty(pointed.SelectedText)) return pointed;
+            result.CanCopy = result.CanCopy && pointed.CanCopy;
+            return result;
+        }
+
         private static readonly HashSet<uint> UiaReaders = new HashSet<uint>();
 
-        private static UiaResult TryReadViaUiAutomation(int maxChars, uint sourcePid, Func<bool> stillCurrent)
+        private static UiaResult TryReadViaUiAutomation(int maxChars, uint sourcePid, Func<bool> stillCurrent,
+            NativeMethods.POINT? press, out string failure)
         {
+            failure = "busy";
             // One stalled application still leaves a reader available for another.
             lock (UiaReaders)
             {
@@ -370,14 +441,36 @@ namespace DshSelect
             UiaResult result = null;
             var done = new ManualResetEventSlim(false);
             int refCount = 2;
+            int expired = 0;
+            Func<bool> current = () => Volatile.Read(ref expired) == 0 && stillCurrent();
             var t = new Thread(() =>
             {
                 try
                 {
-                    if (!stillCurrent()) return;
-                    var focused = AutomationElement.FocusedElement;
-                    var res = ReadElement(focused, maxChars);
-                    if (stillCurrent()) result = res;
+                    Func<AutomationElement> elementAtPress = null;
+                    if (press.HasValue)
+                    {
+                        var pt = press.Value;
+                        elementAtPress = () =>
+                        {
+                            if (!current() || NativeMethods.RootAt(pt) != NativeMethods.GetForegroundWindow()) return null;
+                            return AutomationElement.FromPoint(new System.Windows.Point(pt.X, pt.Y));
+                        };
+                    }
+                    // A browser may publish its selection after mouse-up. Retry an
+                    // empty result once, in this reader, before considering Ctrl+C.
+                    for (int attempt = 0; attempt < 2 && current(); attempt++)
+                    {
+                        if (attempt != 0) Thread.Sleep(55);
+                        if (!current()) return;
+                        var res = ReadSelection(AutomationElement.FocusedElement, maxChars, elementAtPress, current);
+                        if (res == null || !current()) return;
+                        if (!string.IsNullOrEmpty(res.SelectedText) || attempt == 1)
+                        {
+                            result = res;
+                            return;
+                        }
+                    }
                 }
                 catch { }
                 finally
@@ -404,7 +497,14 @@ namespace DshSelect
             }
             try
             {
-                return done.Wait(220) ? result : null;
+                if (!done.Wait(650))
+                {
+                    Interlocked.Exchange(ref expired, 1);
+                    failure = "timeout";
+                    return null;
+                }
+                failure = "unavailable";
+                return result;
             }
             finally
             {
@@ -415,23 +515,30 @@ namespace DshSelect
             }
         }
 
-        public static string Capture(HelperConfig config, bool isTerminal, bool isExplorer, IntPtr owner, uint sourcePid, Func<bool> stillCurrent, out bool truncated, bool noCopy = false)
+        public static string Capture(HelperConfig config, bool isTerminal, bool isExplorer, IntPtr owner, uint sourcePid,
+            Func<bool> stillCurrent, out bool truncated, bool noCopy = false, NativeMethods.POINT? press = null,
+            Action<string> report = null)
         {
             truncated = false;
-            var uia = TryReadViaUiAutomation(config.MaxChars + 1, sourcePid, stillCurrent);
-            if (uia == null || !stillCurrent()) return "";
-
-            if (!string.IsNullOrEmpty(uia.SelectedText))
+            string route;
+            var uia = TryReadViaUiAutomation(config.MaxChars + 1, sourcePid, stillCurrent, press, out route);
+            if (!stillCurrent()) return "";
+            string raw = null;
+            if (uia != null)
             {
-                return NormalizeCaptured(uia.SelectedText, config, out truncated);
+                raw = uia.SelectedText;
+                route = uia.Route;
+                if (string.IsNullOrEmpty(raw) && !isTerminal && (!isExplorer || uia.IsEditableControl) &&
+                    !noCopy && config.ClipboardFallback && uia.CanCopy)
+                {
+                    raw = ClipboardHelper.CaptureSelectionViaCopy(owner, sourcePid, config.MaxChars + 1, stillCurrent);
+                    route = "clipboard";
+                }
+                if (string.IsNullOrEmpty(raw)) route = "empty";
             }
-
-            if (isTerminal) return "";
-            if (isExplorer && !uia.IsEditableControl) return "";
-            if (noCopy || !config.ClipboardFallback || !uia.CanCopy) return "";
-
-            string clipText = ClipboardHelper.CaptureSelectionViaCopy(owner, sourcePid, config.MaxChars + 1, stillCurrent);
-            return NormalizeCaptured(clipText, config, out truncated);
+            var text = NormalizeCaptured(raw, config, out truncated);
+            if (report != null && stillCurrent()) report(text.Length == 0 && !string.IsNullOrEmpty(raw) ? "short" : route);
+            return text;
         }
 
         internal static string NormalizeCaptured(string raw, HelperConfig config, out bool truncated)

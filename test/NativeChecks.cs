@@ -6,6 +6,7 @@ using System.Drawing;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Windows.Automation;
 using System.Windows.Forms;
 
 namespace DshSelect
@@ -34,6 +35,11 @@ namespace DshSelect
                 if (args.Length == 1 && args[0] == "selection")
                 {
                     CheckSelection();
+                    return 0;
+                }
+                if (args.Length == 1 && args[0] == "render")
+                {
+                    CheckSteadyPreview();
                     return 0;
                 }
                 if (args.Length == 1 && args[0] == "window")
@@ -94,17 +100,19 @@ namespace DshSelect
 
         // Query only handles created by this test. Never inspect the user's focused
         // window or change focus. UI Automation must run off the window's UI thread.
-        private static SelectionCapturer.UiaResult ReadControl(Control control, int limit)
+        private static SelectionCapturer.UiaResult ReadControl(Control control, int limit, Control pointed = null)
         {
             IntPtr handle = control.Handle;
+            IntPtr target = pointed == null ? IntPtr.Zero : pointed.Handle;
             SelectionCapturer.UiaResult selection = null;
             Exception failure = null;
             var reader = new Thread(() =>
             {
                 try
                 {
-                    var element = System.Windows.Automation.AutomationElement.FromHandle(handle);
-                    selection = SelectionCapturer.ReadElement(element, limit);
+                    var element = AutomationElement.FromHandle(handle);
+                    selection = pointed == null ? SelectionCapturer.ReadElement(element, limit) :
+                        SelectionCapturer.ReadSelection(element, limit, () => AutomationElement.FromHandle(target), () => true);
                 }
                 catch (Exception ex) { failure = ex; }
             }) { IsBackground = true };
@@ -124,6 +132,7 @@ namespace DshSelect
         {
             using (var window = new Form())
             using (var editor = new TextBox { Parent = window, Text = "ABC 选择文本 XYZ" })
+            using (var button = new Button { Parent = window, Text = "No text selection here" })
             using (var password = new TextBox { Parent = window, UseSystemPasswordChar = true, Text = "fixture" })
             {
                 GC.KeepAlive(window.Handle);
@@ -132,6 +141,11 @@ namespace DshSelect
                 var selection = ReadControl(editor, 16);
                 Check(selection != null && selection.SelectedText == "选择文本", "UI Automation reads just the selection");
                 Check(ReadControl(editor, 2).SelectedText == "选择", "bounded UI Automation read");
+                var viaPointer = ReadControl(button, 16, editor);
+                Check(viaPointer != null && viaPointer.Route == "pointer" && viaPointer.SelectedText == "选择文本",
+                    "a focused button must not hide the selection at the mouse press");
+                Check(ReadControl(password, 16, editor) == null && ReadControl(button, 16, password) == null,
+                    "no fallback through a password field");
                 var origin = SelectionOrigin.ForEditor(window.Handle, editor.Handle);
                 Check(origin != null, "classic editor origin " + NativeMethods.GetWindowClassName(editor.Handle));
                 var verified = origin.VerifyAsync("选择文本", false);
@@ -156,6 +170,71 @@ namespace DshSelect
                 password.SelectAll();
                 Check(ReadControl(password, 16) == null, "password field excluded");
                 Check(SelectionOrigin.ForEditor(window.Handle, password.Handle) == null, "password cannot be replaced");
+            }
+        }
+
+        private sealed class RedrawCounter : NativeWindow
+        {
+            public int Changes;
+            protected override void WndProc(ref Message m)
+            {
+                if (m.Msg == NativeMethods.WM_SETREDRAW) Changes++;
+                base.WndProc(ref m);
+            }
+        }
+
+        private static void Pump(int milliseconds)
+        {
+            var sw = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < milliseconds)
+            {
+                Application.DoEvents();
+                Thread.Sleep(4);
+            }
+        }
+
+        private static void CheckSteadyPreview()
+        {
+            using (var win = new ResultWindowForm(new HelperConfig(), "translate", "fixture", "preview", null,
+                Point.Empty, w => {}, w => {}))
+            {
+                var body = win.Controls.OfType<Panel>().SelectMany(p => p.Controls.OfType<RichTextBox>()).Single();
+                var counter = new RedrawCounter();
+                counter.AssignHandle(body.Handle);
+                try
+                {
+                    win.BeginStreamingState("first");
+                    Check(body.Text.Contains("生成中"), "initial status");
+                    int initial = counter.Changes;
+                    Pump(260);
+                    Check(counter.Changes == initial, "no timer repaint while waiting");
+                    win.AppendReasoning();
+                    Check(body.Text.Contains("思考中"), "reasoning status");
+                    int reasoning = counter.Changes;
+                    win.AppendReasoning();
+                    Pump(210);
+                    Check(counter.Changes == reasoning, "reasoning does not flicker");
+                    win.AppendDelta("首字");
+                    Check(body.Text.Contains("首字"), "first delta rendered immediately");
+                    int first = counter.Changes;
+                    for (int i = 0; i < 30; i++) win.AppendDelta("文");
+                    Pump(210);
+                    Check(counter.Changes == first + 2 && body.Text.Contains(new string('文', 30)),
+                        "one redraw transaction for a burst of deltas");
+                    win.AppendDelta("**结束**");
+                    win.MarkDone();
+                    Check(body.Text.Contains("结束") && !body.Text.Contains("**"), "final delta and Markdown");
+                    int complete = counter.Changes;
+                    Pump(200);
+                    Check(counter.Changes == complete, "no queued repaint after completion");
+                    win.BeginStreamingState("second");
+                    win.AppendDelta("暂存");
+                    win.AppendDelta("旧结果");
+                    win.BeginStreamingState("third");
+                    Pump(160);
+                    Check(body.Text.Contains("生成中") && !body.Text.Contains("旧结果"), "no stale frame after refresh");
+                }
+                finally { counter.ReleaseHandle(); }
             }
         }
 
