@@ -24,7 +24,10 @@ namespace DshSelect
         private string _mode, _status = "", _audit = "", _app = "", _context = "", _template = "";
         private string _pendingQuestion = "", _saveId = "", _savedId = "";
         private bool _editingLast, _stopped, _saveBusy, _modal, _composerOpen, _replacing, _released;
-        private bool _segmented, _omitted;
+        private const int MaxTurns = 32;
+        private const int MaxConversationLength = 256000;
+        private bool CanAppendTurn { get { return _turns.Count < MaxTurns; } }
+        private bool _segmented, _omitted, _useConfiguredModel;
         private string[] _preserve = new string[0];
         private readonly Timer _saveTimer = new Timer { Interval = 15000 };
         private int ComposerHeight { get { return _composerOpen ? _composer.Height : 0; } }
@@ -194,12 +197,12 @@ namespace DshSelect
             _modeButton.TabStop = _modeButton.Dropdown = modes;
             _modeButton.AccessibleRole = modes ? AccessibleRole.ButtonDropDown : AccessibleRole.StaticText;
             _modeButton.Text = modes ? ModeName : _config.ActionLabel(_actionId);
-            _modeButton.Enabled = modes && available && !_isStreaming;
+            _modeButton.Enabled = modes && available && !_isStreaming && CanAppendTurn;
             _tips.SetToolTip(_modeButton, modes ? "切换优化模式，或指定逐字保留的片段" : _modeButton.Text);
             _ask.Primary = !_isStreaming && !_composerOpen;
             _ask.Soft = _composerOpen || _isStreaming;
             _ask.Text = _isStreaming ? "停止" : _composerOpen ? "收起" : "追问";
-            _ask.Enabled = available && (_isStreaming || _turns.Count > 0);
+            _ask.Enabled = available && (_isStreaming || _composerOpen || (_turns.Count > 0 && CanAppendTurn));
             _ask.ForeColor = _isStreaming ? _palette.ErrorFg : _palette.Accent;
             _compare.Enabled = !_isStreaming && _hasTextDelta;
             _compare.Text = _audit.Length > 0 ? "核对" : "对照";
@@ -211,7 +214,7 @@ namespace DshSelect
             _tips.SetToolTip(_replace, _origin == null ? "仅支持可验证的标准文本框，其他应用请使用复制" : "核对原选区并确认替换，可在原应用撤销");
             _save.Text = _saveBusy ? "保存中…" : _savedId.Length > 0 ? "已保存" : "保存到 DSH";
             _save.Enabled = available && !_isStreaming && _turns.Count > 0 && _savedId.Length == 0;
-            _suggest.Enabled = _submit.Enabled = !_isStreaming && available && _turns.Count > 0;
+            _suggest.Enabled = _submit.Enabled = !_isStreaming && available && _turns.Count > 0 && CanAppendTurn;
             _commandBar.Invalidate(true);
             _footerPanel.Invalidate();
         }
@@ -254,7 +257,8 @@ namespace DshSelect
         internal void Ask(string text)
         {
             if (_wiped || _isStreaming || _saveBusy || _turns.Count == 0 || string.IsNullOrWhiteSpace(text)) return;
-            if (_turns.Count >= 32) { Status("已达 32 轮，请先保存"); return; }
+            if (!CanAppendTurn) { Status("已达 32 轮，请新建选区"); return; }
+            _useConfiguredModel = false;
             _pendingQuestion = text.Trim();
             _editingLast = false;
             _question.Clear();
@@ -282,6 +286,7 @@ namespace DshSelect
             {
                 payload["turns"] = _turns.Take(_turns.Count - (_editingLast ? 1 : 0)).ToArray();
                 payload["followup"] = _pendingQuestion;
+                if (_useConfiguredModel && _runOverride == null) payload["useConfiguredModel"] = true;
             }
             return payload;
         }
@@ -298,6 +303,13 @@ namespace DshSelect
                 if (_context.Length > 0) question += "\n\n补充语境\n" + _context;
                 if (_preserve.Length > 0) question += "\n\n逐字保留\n" + string.Join("\n", _preserve);
             }
+            int keep = _turns.Count - (_editingLast ? 1 : 0);
+            int retained = _turns.Take(keep).Sum(t => t["question"].Length + t["answer"].Length);
+            if (retained + question.Length + _fullBuffer.Length > MaxConversationLength)
+            {
+                MarkError("对话超过 256000 字符，本轮仅供查看和复制。请保存之前的问答并新建选区。");
+                return;
+            }
             var turn = new Dictionary<string, string> {
                 { "question", question }, { "answer", _fullBuffer.ToString() }, { "provider", provider }, { "model", model }
             };
@@ -313,6 +325,7 @@ namespace DshSelect
             object ms;
             string status = "第 " + _turns.Count + " 轮  ·  " + model;
             if (msg.TryGetValue("firstTextMs", out ms)) status += "  ·  首字 " + ms + " ms";
+            if (!CanAppendTurn) status = "已达 32 轮  ·  可保存对话或新建选区";
             Status((_audit.Length > 0 ? "请核对约束  ·  " : "") + status);
             MarkDone();
         }
@@ -336,7 +349,7 @@ namespace DshSelect
 
         private void RestartOriginal()
         {
-            if (_turns.Count >= 32) { Status("请先保存对话"); return; }
+            if (!CanAppendTurn) { Status("已达 32 轮，请新建选区"); return; }
             _pendingQuestion = "";
             _audit = "";
             _editingLast = false;
@@ -370,6 +383,7 @@ namespace DshSelect
 
         private void ShowModes()
         {
+            if (!CanAppendTurn) return;
             ResetMenu();
             foreach (var entry in _config.Modes)
             {
@@ -420,14 +434,14 @@ namespace DshSelect
             ResetMenu();
             if (_turns.Count > 0)
                 AddOption(_popup.Items, "问答记录", () => ShowTranscript(true), icon: "history", detail: _turns.Count + " 轮");
-            AddOption(_popup.Items, "补充语境…", EditContext, icon: "context");
-            if (_actionId == "translate" && _sourceText.Length > 1800)
+            if (CanAppendTurn) AddOption(_popup.Items, "补充语境…", EditContext, icon: "context");
+            if (CanAppendTurn && _actionId == "translate" && _sourceText.Length > 1800)
                 AddOption(_popup.Items, _segmented ? "改为单次翻译" : "分段翻译原文（逐段调用模型）", () => {
                     _segmented = !_segmented;
                     RestartOriginal();
                 }, icon: "split");
             var choices = _config.GetTemplatesForAction(_actionId);
-            bool hasTemplates = choices.Count > 0 && _config.ActionConfigs.ContainsKey(_actionId);
+            bool hasTemplates = CanAppendTurn && choices.Count > 0 && _config.ActionConfigs.ContainsKey(_actionId);
             if (hasTemplates || (_catalog != null && _catalog.Models.Count > 0))
                 _popup.Items.Add(new ToolStripSeparator());
             if (hasTemplates)
@@ -444,8 +458,12 @@ namespace DshSelect
             if (_catalog != null && _catalog.Models.Count > 0)
             {
                 var models = new MenuEntry("换模型重试", "refresh");
-                var comparison = _turns.Count > 0 ? new MenuEntry("对比模型结果", "compare") : null;
-                AddOption(models.DropDownItems, "使用默认模型", () => { _runOverride = null; Regenerate(); }, _runOverride == null);
+                var comparison = CanAppendTurn && _turns.Count > 0 ? new MenuEntry("对比模型结果", "compare") : null;
+                AddOption(models.DropDownItems, "使用默认模型", () => {
+                    _runOverride = null;
+                    _useConfiguredModel = true;
+                    Regenerate();
+                }, _runOverride == null);
                 models.DropDownItems.Add(new ToolStripSeparator());
                 var names = _catalog.Models.ToLookup(m => new { m.ProviderName, m.Name });
                 foreach (var entry in _catalog.Models)

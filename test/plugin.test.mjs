@@ -618,7 +618,7 @@ mockHelperChild.stdout.write(
 await new Promise((r) => setTimeout(r, 40));
 const errMsg = helperSentLines.find((m) => m.requestId === "req-err" && m.type === "error");
 assert.ok(errMsg && errMsg.message.includes("API Key"));
-for (const [ending, expected] of [["stop", /没有返回正文/], ["max-tokens", /上限/], ["aborted", /中止/], ["disconnect", /完成前结束/]]) {
+for (const [ending, expected] of [["stop", /没有返回正文/], ["max-tokens", /上限/], ["aborted", /中止/], ["content-filter", /未完整/], ["disconnect", /完成前结束/]]) {
   const requestId = "req-end-" + ending;
   mockHelperChild.stdout.write(JSON.stringify({ type: "run", requestId, action: "translate", text: "END_" + ending }) + "\n");
   await new Promise(setImmediate);
@@ -1110,7 +1110,8 @@ assert.equal(latestConfigPush.actionConfigs.optimize.templateId, "custom");
                 { id: "optimize", labelZh: "优化提示词", labelEn: "Optimize Prompt" }
               ]
             },
-            runtime: { supported: true, helperRunning: true, helperPid: 12345 }
+            runtime: { supported: true, helperRunning: true, helperReady: true, helperPid: 12345,
+                pluginVersion: "old", helperVersion: "new", metrics: { completed: 1, firstTextMs: 0 } }
           })
         };
       }
@@ -1292,6 +1293,8 @@ assert.equal(latestConfigPush.actionConfigs.optimize.templateId, "custom");
   const css = styleNodes.find((node) => node.id === "dsh-select-settings-style").textContent;
   const colors = Array.from(css.replace(/^\s*--dsel-slider-[^;]+;/gm, "").matchAll(/#([a-f0-9]{2})([a-f0-9]{2})([a-f0-9]{2})(?:[a-f0-9]{2})?\b/gi));
   assert.ok(colors.length > 0 && colors.every(([, r, g, b]) => r === g && g === b), "neutral palette outside the effort slider");
+  assert.ok(textOf(rootTree).includes("重启 DSH 服务"));
+  assert.ok(textOf(rootTree).includes("0 ms"));
   const chooser = findAll(rootTree, n => n.props?.className?.includes("dsel-model"))[0];
   assert.ok(findAll(chooser, n => n.type === "option" && n.props.title === "deepseek-reasoner")
     .some(n => textOf(n) === "DeepSeek Reasoner"), "model ID available without repeating the name");
@@ -1499,9 +1502,34 @@ assert.equal(latestConfigPush.actionConfigs.optimize.templateId, "custom");
   wfButton("＋ 新建 AI 功能").props.onClick();
   findAll(wfEditor(), n => n.type === "input")[0].props.onChange({ target: { value: "大纲" } });
   findAll(wfEditor(), n => n.type === "textarea")[0].props.onChange({ target: { value: "提取大纲" } });
+  const customModel = () => findAll(wfEditor(), n => n.type === "select" && n.props["aria-label"] === "选择模型")[0];
+  const chooseModel = id => {
+    const value = id ? findAll(customModel(), n => n.type === "option" && n.props.title === id)[0].props.value : "";
+    customModel().props.onChange({ target: { value } });
+  };
+  const policy = value => findAll(wfEditor(), n => n.type === "select" && n.props["aria-label"] === "响应策略")[0]
+    .props.onChange({ target: { value } });
+  const tracks = () => findAll(wfEditor(), n => n.props?.role === "slider");
+  assert.equal(tracks().length, 0);
+  chooseModel("hy4flash-free");
+  assert.equal(tracks()[0].props["aria-disabled"], "true");
+  chooseModel("direct-model");
+  assert.equal(tracks().length, 0);
+  chooseModel("deepseek-reasoner");
+  assert.equal(tracks().length, 1);
+  assert.equal(findAll(wfEditor(), n => n.type === "select").length, 2);
+  assert.equal(tracks()[0].props["aria-valuenow"], 0);
+  tracks()[0].props.onKeyDown({ key: "End", preventDefault() {} });
+  assert.equal(tracks()[0].props["aria-valuetext"], "高");
+  policy("model");
+  assert.equal(tracks().length, 0);
+  policy("inherit");
+  assert.equal(tracks()[0].props["aria-valuetext"], "高");
   wfButton("保存功能").props.onClick();
   await new Promise(setImmediate);
   assert.equal(apiSettings.customActions[0].prompt, "提取大纲");
+  assert.equal(apiSettings.customActions[0].model, "deepseek-reasoner");
+  assert.equal(apiSettings.customActions[0].reasoningEffort, "high");
   wfButton("移除").props.onClick();
   wfButton("确认移除").props.onClick();
   await new Promise(setImmediate);

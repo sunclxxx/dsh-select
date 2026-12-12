@@ -91,7 +91,7 @@ namespace DshSelect
             SendJson(new Dictionary<string, object>
             {
                 { "type", "ready" },
-                { "version", "1.2.4" },
+                { "version", "1.2.5" },
                 { "pid", _ownPid }
             });
             TrimIfIdle();
@@ -157,12 +157,13 @@ namespace DshSelect
             _settingsWindow.ShowAndFocus();
         }
 
-        private void HandleUpdateSettingsFromNative(Dictionary<string, object> patch)
+        private void HandleUpdateSettingsFromNative(Dictionary<string, object> patch, string changeId)
         {
             if (_isShuttingDown || patch == null) return;
             SendJson(new Dictionary<string, object>
             {
                 { "type", "updateSettings" },
+                { "changeId", changeId },
                 { "patch", patch }
             });
         }
@@ -778,6 +779,9 @@ namespace DshSelect
                 Interlocked.Increment(ref _selectionGen);
                 _dirtySinceTrim = true;
                 _config.ApplyFromDictionary(msg);
+                if (_settingsWindow != null && !_settingsWindow.IsClosed) _settingsWindow.ReceiveSettingsReceipt(msg);
+                if (HelperConfig.Flag(msg, "saveFailed") && HelperConfig.Flag(msg, "fromDrawer"))
+                    _toolbar.Drawer.ModelSaveFailed(_config);
                 _hasHostConfig = true;
                 var failed = _shortcuts.Apply(_config);
                 SendJson(new Dictionary<string, object> { { "type", "shortcutStatus" }, { "failures", failed } });

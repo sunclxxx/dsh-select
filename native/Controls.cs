@@ -527,7 +527,7 @@ namespace DshSelect
         {
             var ink = locked ? palette.TextMuted : palette.Dark ? Color.FromArgb(126, 194, 255) : Color.FromArgb(0, 79, 153);
             var muted = palette.Dark ? palette.TextMuted : Color.FromArgb(106, 107, 109);
-            using (var titleFont = new Font("Segoe UI Semibold", 14 * scale, GraphicsUnit.Pixel))
+            using (var titleFont = new Font(NativeMethods.UiFontName, 14 * scale, FontStyle.Bold, GraphicsUnit.Pixel))
             using (var modelFont = new Font("Segoe UI", 12 * scale, GraphicsUnit.Pixel))
             {
                 var title = new RectangleF(header.X + 26 * scale, header.Y + 4 * scale, header.Width - 52 * scale, 21 * scale);

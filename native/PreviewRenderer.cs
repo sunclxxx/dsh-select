@@ -126,7 +126,7 @@ namespace DshSelect
                 }
 
                 // 3. Render settings off screen without calling the foreground activation path.
-                using (var sw = new SettingsWindowForm(cfg, sampleCatalog, p => { }, () => { }, a => { }, () => { }))
+                using (var sw = new SettingsWindowForm(cfg, sampleCatalog, (p, id) => { }, () => { }, a => { }, () => { }))
                 {
                     sw.StartPosition = FormStartPosition.Manual;
                     sw.Location = new Point(-4200, -4200);

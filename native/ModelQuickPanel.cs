@@ -263,6 +263,13 @@ namespace DshSelect
             }
         }
 
+        public void ModelSaveFailed(HelperConfig config)
+        {
+            if (_onlyThisTime) return;
+            ResetForNewSelection(config);
+            if (Visible) _miniTip.ShowTip("保存失败，已恢复原设置", new Point(Left + Width / 2, Bottom), _palette);
+        }
+
         public void ResetForNewSelection(HelperConfig config)
         {
             _onlyThisTime = true;

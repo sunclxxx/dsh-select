@@ -16,9 +16,9 @@ namespace DshSelect
     /// Created lazily when clicking the settings button in the expanded drawer, disposed on close
     /// followed by TrimWorkingSet() so idle memory stays minimal.
     /// </summary>
-    internal sealed class SettingsWindowForm : Form
+    internal sealed partial class SettingsWindowForm : Form
     {
-        private readonly Action<Dictionary<string, object>> _onUpdateSettings;
+        private readonly Action<Dictionary<string, object>, string> _onUpdateSettings;
         private readonly Action _onRefreshModelsForce;
         private readonly Action<string> _onPreview;
         private readonly Action _onClosed;
@@ -38,7 +38,8 @@ namespace DshSelect
 
         private int _activeTab; // 0=基础, 1=功能, 2=排除
         private string _activeActionId = "translate";
-        private string _toastText = "";
+        private string _toastText = "", _pendingToast, _lastChangeId;
+        private readonly Dictionary<string, string> _pendingDrafts = new Dictionary<string, string>();
         private bool _toastActive;
         private enum Feedback { Saved, Pending, Warning }
         private Feedback _feedback;
@@ -160,7 +161,7 @@ namespace DshSelect
         public SettingsWindowForm(
             HelperConfig config,
             ModelCatalogCache catalog,
-            Action<Dictionary<string, object>> onUpdateSettings,
+            Action<Dictionary<string, object>, string> onUpdateSettings,
             Action onRefreshModelsForce,
             Action<string> onPreview,
             Action onClosed)
@@ -609,13 +610,13 @@ namespace DshSelect
                 {
                     prompt = _config.DefaultPrompts[id];
                 }
-                if (force || !_promptDrafts.ContainsKey(id) || (!_dirtyPromptActions.Contains(id) && !_promptBox.Focused))
+                if (force || !_promptDrafts.ContainsKey(id) || (!_pendingDrafts.ContainsKey(id) && !_dirtyPromptActions.Contains(id) && !_promptBox.Focused))
                 {
                     _promptDrafts[id] = prompt;
                     if (force) _dirtyPromptActions.Remove(id);
                 }
             }
-            if (force || (!_dirtyExcluded && !_excludedBox.Focused))
+            if (force || (!_pendingDrafts.ContainsKey("excludedApps") && !_dirtyExcluded && !_excludedBox.Focused))
             {
                 _excludedDraft = string.Join(", ", _config.ExcludedAppsList.ToArray());
                 if (force) _dirtyExcluded = false;
@@ -702,8 +703,40 @@ namespace DshSelect
 
         private void EmitPatch(Dictionary<string, object> patch, string toast)
         {
-            if (_onUpdateSettings != null) _onUpdateSettings(patch);
-            ShowFeedback(toast);
+            if (_onUpdateSettings == null) return;
+            _lastChangeId = Guid.NewGuid().ToString("N");
+            _pendingToast = toast;
+            if (patch.ContainsKey("excludedApps")) _pendingDrafts["excludedApps"] = _lastChangeId;
+            object actions;
+            if (patch.TryGetValue("actions", out actions) && actions is Dictionary<string, object>)
+            {
+                foreach (var pair in (Dictionary<string, object>)actions)
+                    if (pair.Value is Dictionary<string, object> && ((Dictionary<string, object>)pair.Value).ContainsKey("prompt"))
+                        _pendingDrafts[pair.Key] = _lastChangeId;
+            }
+            ShowFeedback("正在保存…", Feedback.Pending);
+            _onUpdateSettings(patch, _lastChangeId);
+        }
+
+        internal void ReceiveSettingsReceipt(Dictionary<string, object> msg)
+        {
+            // A host loaded before this helper upgrade only echoes the config.
+            bool legacy = !msg.ContainsKey("changeId");
+            string id = legacy ? _lastChangeId : HelperConfig.Field(msg, "changeId");
+            if (string.IsNullOrEmpty(id)) return;
+            bool failed = HelperConfig.Flag(msg, "saveFailed");
+            foreach (var key in new List<string>(_pendingDrafts.Keys))
+            {
+                if (!legacy && _pendingDrafts[key] != id) continue;
+                _pendingDrafts.Remove(key);
+                if (!failed) continue;
+                if (key == "excludedApps") _dirtyExcluded = true;
+                else _dirtyPromptActions.Add(key);
+            }
+            if (id != _lastChangeId) return;
+            _lastChangeId = null;
+            if (failed) ShowFeedback("保存失败，请检查写入权限和空间", Feedback.Warning);
+            else ShowFeedback(_pendingToast);
         }
 
         private ActionConfigEntry GetActionEntry(string id)

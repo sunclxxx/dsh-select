@@ -75,6 +75,11 @@ test("temporary context keeps the first and five most recent complete turns, no 
   assert.equal(JSON.stringify(messages).includes("secret"), false);
   assert.throws(() => validateTurns([{ ...turn, answer: "" }]));
   assert.throws(() => followupMessages(Array(32).fill(turn), "next"));
+  const exact = { ...turn, answer: "a".repeat(63995) };
+  assert.equal(followupMessages([exact], "more").length, 3);
+  assert.throws(() => followupMessages([exact], "extra"), /上下文过长/);
+  const history = [{ ...turn, answer: "a".repeat(63993) }, turn, turn];
+  assert.equal(followupMessages(history, "more").length, 5, "reserve space for the new question");
 });
 
 test("retry a failed workspace attachment without writing another DSH conversation", async () => {
@@ -84,6 +89,8 @@ test("retry a failed workspace attachment without writing another DSH conversati
     sessionPersistence: { async create() { writes++; return { append() {}, flush() {}, close() {} }; } } };
   const save = createSessionSaver();
   const request = { workspaceId: "w", title: "测试", turns: [turn], saveId: "a".repeat(32) };
+  await assert.rejects(save(ctx, { ...request, turns: [{ ...turn, answer: "a".repeat(256000) }] }), /256000/);
+  assert.equal(writes, 0);
   await assert.rejects(save(ctx, request), /关联工作区失败/);
   const [one, two] = await Promise.all([save(ctx, request), save(ctx, request)]);
   assert.equal(one, two);
@@ -115,7 +122,10 @@ test("helper pipe: targeted prewarm, constraints, explicit save, templates and s
     fs.rmSync(dir, { recursive: true, force: true });
   });
   const workspace = { id: "ws", title: "workspace", path: dir, attachSession(id) { stored.push(id); } };
+  let defaultModel = "m";
+  const reasoning = { efforts: [{ id: "low" }, { id: "high" }] };
   const ctx = {
+    agentDefaultModel: { currentSelection: () => ({ provider: "test", model: defaultModel }) },
     effect(fn) { const close = fn(); if (typeof close === "function") cleanup.push(close); },
     inject(deps, cb) { if (deps.every(key => key in ctx)) cb(ctx); },
     workspaceRegistry: { list: () => [workspace], get: id => id === workspace.id ? workspace : undefined },
@@ -124,7 +134,7 @@ test("helper pipe: targeted prewarm, constraints, explicit save, templates and s
       listProviders: () => [{ id: "test" }], listModels: () => [{ id: "m" }],
       prepareCall(config, signal, configure) {
         warmed.push(config.model);
-        return { config: configure(config, {}), async *stream(options) {
+        return { config: configure(config, { reasoning }), async *stream(options) {
           requests.push(options);
           yield { type: "text-delta", text: "改写正文" };
           yield { type: "finish", reason: { kind: "stop" } };
@@ -155,6 +165,24 @@ test("helper pipe: targeted prewarm, constraints, explicit save, templates and s
   await receive("done");
   assert.equal(requests.length, 4);
   assert.equal(requests.at(-1).messages[0].content[0].text, "A");
+  const run = { type: "run", action: "explain", text: "explain me", requestId: "route" };
+  const follow = { ...run, turns: [turn], followup: "what else?" };
+  send({ type: "updateSettings", patch: { reasoningEffort: "high" } });
+  await receive("config");
+  send(run);
+  await receive("done");
+  assert.equal(requests.at(-1).reasoningEffort, "high");
+  send(follow);
+  await receive("done");
+  assert.equal(requests.at(-1).reasoningEffort, "high", "keep the plugin effort when following the DSH default");
+  defaultModel = "another-model";
+  send(follow);
+  assert.equal((await receive("done")).model, "m", "stay on the conversation model");
+  assert.equal(requests.at(-1).reasoningEffort, "low", "do not borrow settings from another model");
+  send({ ...follow, useConfiguredModel: true });
+  assert.equal((await receive("done")).model, defaultModel, "explicitly return to the configured default");
+  assert.equal(requests.at(-1).reasoningEffort, "high");
+
   send({ type: "workspaces", requestId: "two" });
   assert.equal((await receive("workspaces")).workspaces.length, 1);
   const save = { type: "saveConversation", requestId: "two", saveId: "a".repeat(32), workspaceId: "ws", turns: [turn, turn] };
@@ -165,6 +193,43 @@ test("helper pipe: targeted prewarm, constraints, explicit save, templates and s
   const saved = await receive("saved");
   assert.equal(saved.id, stored[1]);
   assert.equal(stored[0].filter(e => e.type === "turn/end").length, 2);
+  // An uncatalogued model can still be called by a stream-only adapter.
+  ctx.llm.prepareCall = undefined;
+  ctx.llm.stream = async function* (config) {
+    requests.push(config);
+    yield { type: "text-delta", text: "OK" };
+    yield { type: "finish", reason: { kind: "completed" } };
+  };
+  send({ type: "updateSettings", patch: { speeds: { explain: "model" } } });
+  await receive("config");
+  send(run);
+  await receive("done");
+  assert.equal(Object.hasOwn(requests.at(-1), "reasoningEffort"), false);
+  send({ ...run, override: { reasoningEffort: "high" } });
+  await receive("done");
+  assert.equal(requests.at(-1).reasoningEffort, "high");
   assert.deepEqual(fs.readdirSync(path.join(dir, "dsh-select")), ["settings.json"]);
-  assert.equal(fs.readFileSync(path.join(dir, "dsh-select/settings.json"), "utf8").includes("测试42"), false);
+  const file = path.join(dir, "dsh-select/settings.json");
+  assert.equal(fs.readFileSync(file, "utf8").includes("测试42"), false);
+  // Block the final rename after a successful temporary write, in this fixture only.
+  fs.unlinkSync(file);
+  fs.mkdirSync(file);
+  send({ type: "updateSettings", changeId: "failed", patch: { excludedApps: ["new.exe"],
+    actions: { translate: { prompt: "keep this draft" } }, reasoningEffort: "low" } });
+  const failure = await receive("config");
+  assert.equal(failure.changeId, "failed");
+  assert.equal(failure.saveFailed, true);
+  assert.equal(failure.reasoningEffort, "high");
+  send({ type: "updateModel", provider: "invalid", model: "stale" });
+  const rollback = await receive("config");
+  assert.equal(rollback.fromDrawer, true);
+  assert.equal(rollback.saveFailed, true);
+  assert.equal(rollback.provider, "");
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ["settings.json"]);
+  fs.rmdirSync(file);
+  send({ type: "updateSettings", changeId: "retry", patch: { reasoningEffort: "low" } });
+  const retry = await receive("config");
+  assert.equal(retry.changeId, "retry");
+  assert.ok(!retry.saveFailed);
+  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).reasoningEffort, "low");
 });

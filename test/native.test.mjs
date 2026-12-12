@@ -55,7 +55,8 @@ test("native Windows helper", {
     const run = (args) => promisify(execFile)(exe, args, { windowsHide: true, timeout: 15000 });
     await t.test("effort capsule, hit testing and continuous drag across four DPI scales", () => run(["slider"]));
     await t.test("monochrome menu layout, hover and submenu clicks at four DPI scales", () => run(["menus"]));
-    await t.test("embedded templates, partial output, cancellation and clipboard guards", () => run(["window"]));
+    await t.test("settings wait for confirmation and retain drafts on write failure", () => run(["settings"]));
+    await t.test("templates, conversation limits, retry, partial output and clipboard guards", () => run(["window"]));
     await t.test("preview stays idle while waiting and batches streaming updates", () => run(["render"]));
     await t.test("Windows UI Automation reads selections and excludes carets and passwords", () => run(["selection"]));
     await t.test("Win32 clipboard round trip on a private window station", async (t) => {

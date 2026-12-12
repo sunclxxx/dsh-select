@@ -11,6 +11,47 @@ using System.Windows.Forms;
 
 namespace DshSelect
 {
+    internal sealed partial class ResultWindowForm
+    {
+        internal MenuEntry[] OptionsForTest()
+        {
+            _captureMenu = menu => {};
+            try { ShowOptions(); return _popup.Items.OfType<MenuEntry>().ToArray(); }
+            finally { _captureMenu = null; }
+        }
+    }
+
+    internal sealed partial class SettingsWindowForm
+    {
+        internal void CheckReceipts()
+        {
+            var patch = new Dictionary<string, object> {
+                { "excludedApps", "draft.exe" }, { "actions", new Dictionary<string, object> {
+                    { "translate", new Dictionary<string, object> { { "prompt", "draft" } } }
+                } }
+            };
+            _promptDrafts["translate"] = "draft";
+            _excludedDraft = "draft.exe";
+            EmitPatch(patch, "saved");
+            string firstId = _lastChangeId;
+            ReceiveSettingsReceipt(new Dictionary<string, object> { { "changeId", "" } });
+            SyncFromHost(_config, _catalog);
+            if (_feedback != Feedback.Pending || _promptBox.Text != "draft" || _excludedBox.Text != "draft.exe")
+                throw new InvalidOperationException("unrelated config refresh lost a draft");
+            EmitPatch(patch, "retry");
+            ReceiveSettingsReceipt(new Dictionary<string, object> { { "changeId", firstId } });
+            if (_feedback != Feedback.Pending) throw new InvalidOperationException("stale receipt changed the current save");
+            ReceiveSettingsReceipt(new Dictionary<string, object> { { "changeId", _lastChangeId }, { "saveFailed", true } });
+            SyncFromHost(_config, _catalog);
+            if (_feedback != Feedback.Warning || _promptBox.Text != "draft" || _excludedBox.Text != "draft.exe")
+                throw new InvalidOperationException("failed save lost the prompt or exclusion list");
+            EmitPatch(patch, "saved");
+            ReceiveSettingsReceipt(new Dictionary<string, object> { { "changeId", _lastChangeId } });
+            if (_feedback != Feedback.Saved || _toastText != "saved")
+                throw new InvalidOperationException("successful save missing confirmation");
+        }
+    }
+
     internal static class NativeChecks
     {
         [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -50,6 +91,12 @@ namespace DshSelect
                 if (args.Length == 1 && args[0] == "menus")
                 {
                     CheckMenus();
+                    return 0;
+                }
+                if (args.Length == 1 && args[0] == "settings")
+                {
+                    using (var settings = new SettingsWindowForm(new HelperConfig(), new ModelCatalogCache(),
+                        (patch, id) => {}, () => {}, action => {}, () => {})) settings.CheckReceipts();
                     return 0;
                 }
                 if (args.Length == 1 && args[0] == "window")
@@ -498,6 +545,29 @@ namespace DshSelect
                 win.RequestSave();
                 Check(replies.Count == 1, "prevent duplicate save");
                 replies.Clear();
+
+                var catalog = new ModelCatalogCache();
+                catalog.Models.Add(new CatalogModelItem { Provider = "other", ProviderName = "other", Id = "other", Name = "other" });
+                win.Connect(replies.Add, catalog, null, "demo.exe");
+                win.OptionsForTest().Single(b => b.Label == "换模型重试").DropDownItems[0].PerformClick();
+                Check((bool)win.RunPayload()["useConfiguredModel"], "default model retry must bypass previous route");
+                win.AppendDelta("默认模型结果");
+                win.CompleteTurn(done);
+                Check(win.TurnCount == 2, "retry replaces the last turn");
+                for (int i = 2; i < 32; i++)
+                {
+                    win.Ask("追问");
+                    Check(!win.RunPayload().ContainsKey("useConfiguredModel"), "normal follow-up stays on its model");
+                    win.AppendDelta("答");
+                    win.CompleteTurn(done);
+                }
+                int before = requests;
+                win.Ask("越界");
+                Check(requests == before && win.TurnCount == 32, "do not issue a 33rd request");
+                var options = win.OptionsForTest().Select(b => b.Label).ToArray();
+                Check(options.SequenceEqual(new[] { "问答记录", "换模型重试" }), "keep history and retry at limit");
+                Check(!controls.Single(b => b.Text == "追问").Enabled && controls.Single(b => b.Text == "保存到 DSH").Enabled,
+                    "full conversations stay saveable");
                 win.CloseAndWipe();
                 Check(win.TurnCount == 0 && win.SourceText == null && replies.Count == 0, "clears temporary history");
             }
