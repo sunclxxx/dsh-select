@@ -337,7 +337,25 @@ namespace DshSelect
                 Check(win.TurnCount == 2, "two turns");
                 var controls = win.Controls.OfType<Panel>().SelectMany(p => p.Controls.OfType<Button>());
                 Check(controls.Any(b => b.Text == "保存到 DSH") && controls.Any(b => b.Text == "追问"), "window commands");
+                win.Connect(replies.Add, new ModelCatalogCache(), new SelectionOrigin(), "demo.exe");
+                int normal = win.Width;
+                foreach (var width in new[] { win.MinimumSize.Width, normal, normal + 200 })
+                {
+                    win.Width = width;
+                    var bar = controls.Single(b => b.Text == "关闭").Parent;
+                    var buttons = bar.Controls.OfType<Button>().OrderBy(b => b.Left).ToArray();
+                    Check(buttons.Length == 7, "command count with editable selection");
+                    int edge = 0;
+                    foreach (var b in buttons)
+                    {
+                        Check(b.Left >= edge && b.Right <= bar.Width && b.Height > 0, "commands must not overlap " + b.Text);
+                        Check(b.AccessibleName == b.Text, "accessible name follows current state");
+                        edge = b.Right;
+                    }
+                }
+                win.Width = normal;
                 var targets = new Dictionary<string, object> { { "workspaces", new object[] {
+                    new Dictionary<string, object> { { "id", "other" }, { "title", "其他" }, { "path", "other" } },
                     new Dictionary<string, object> { { "id", "w" }, { "title", "测试" }, { "path", "sample" } }
                 } } };
                 foreach (bool confirm in new[] { false, true })
@@ -353,6 +371,14 @@ namespace DshSelect
                             check.Stop();
                             var button = dialog.Controls.OfType<Panel>().SelectMany(p => p.Controls.OfType<Button>())
                                 .Single(b => b.Text == (confirm ? "保存到 DSH" : "取消"));
+                            if (confirm)
+                            {
+                                var picker = dialog.Controls.OfType<UiButton>().Single(b => b.Dropdown);
+                                Check(!button.Enabled, "require an explicit workspace when several exist");
+                                picker.ContextMenuStrip.Items[1].PerformClick();
+                                Check(button.Enabled && picker.Text.Contains("测试"), "enable saving after selection");
+                                Check(picker.Bottom <= button.Parent.Top, "workspace picker must not collide with buttons");
+                            }
                             button.PerformClick();
                         };
                         check.Start();

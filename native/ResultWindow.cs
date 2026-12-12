@@ -373,8 +373,8 @@ namespace DshSelect
         {
             Point center = new Point(Left + Math.Max(1, Width) / 2, Top + Math.Max(1, Height) / 2);
             var area = Screen.FromPoint(center).WorkingArea;
-            int minW = NativeMethods.Scale(398, _scale);
-            int minH = NativeMethods.Scale(142, _scale) + ComposerHeight;
+            int minW = NativeMethods.Scale(434, _scale);
+            int minH = NativeMethods.Scale(160, _scale) + ComposerHeight;
             int maxW = Math.Max(NativeMethods.Scale(820, _scale), area.Width - 24);
             int maxH = Math.Max(NativeMethods.Scale(700, _scale), area.Height - 24);
             MinimumSize = new Size(minW, minH);
@@ -396,7 +396,7 @@ namespace DshSelect
                 NativeMethods.Scale(6, _scale)
             );
             _footerPanel.BackColor = _palette.Surface;
-            _footerPanel.Height = NativeMethods.Scale(37, _scale);
+            _footerPanel.Height = NativeMethods.Scale(44, _scale);
             _rtb.ApplyTheme(_palette);
             StyleConversation();
 
@@ -418,8 +418,8 @@ namespace DshSelect
 
         private void PositionInitial(Point anchorScreenPt)
         {
-            int initW = NativeMethods.Scale(448, _scale);
-            int initH = NativeMethods.Scale(166, _scale);
+            int initW = NativeMethods.Scale(502, _scale);
+            int initH = NativeMethods.Scale(192, _scale);
             Size = new Size(initW, initH);
             _targetAutoHeight = initH;
 
@@ -592,7 +592,7 @@ namespace DshSelect
                 Point center = new Point(Left + Math.Max(1, Width) / 2, Top + Math.Max(1, Height) / 2);
                 var area = Screen.FromPoint(center).WorkingArea;
 
-                int minH = NativeMethods.Scale(146, _scale) + ComposerHeight;
+                int minH = NativeMethods.Scale(166, _scale) + ComposerHeight;
                 int maxAutoH = Math.Min(NativeMethods.Scale(520, _scale), Math.Max(minH, (int)(area.Height * 0.68)));
                 int clampedH = Math.Max(minH, Math.Min(maxAutoH, desiredTotalH));
                 if (allowShrink || clampedH > _targetAutoHeight)
@@ -607,7 +607,7 @@ namespace DshSelect
         {
             Point center = new Point(Left + Math.Max(1, Width) / 2, Top + Math.Max(1, Height) / 2);
             var area = Screen.FromPoint(center).WorkingArea;
-            int minH = NativeMethods.Scale(142, _scale) + ComposerHeight;
+            int minH = NativeMethods.Scale(160, _scale) + ComposerHeight;
             int nextY = Top;
             if (nextY + nextH > area.Bottom - 10)
             {
@@ -621,7 +621,7 @@ namespace DshSelect
 
         private void UpdateFooterButtonRects()
         {
-            int btnSize = NativeMethods.Scale(24, _scale);
+            int btnSize = NativeMethods.Scale(30, _scale);
             int gap = NativeMethods.Scale(5, _scale);
             int rightPad = NativeMethods.Scale(12, _scale);
             int topY = (_footerPanel.Height - btnSize) / 2;
@@ -746,17 +746,16 @@ namespace DshSelect
                 whaleSize,
                 whaleSize
             );
-            PixelIcons.DrawWhale(g, whaleRect, _palette.PixelInk, _palette.PixelMid);
+            PixelIcons.DrawWhale(g, whaleRect, _palette.AccentBlue, _palette.AccentTrackFill);
             if (SelectionTruncated || !string.IsNullOrEmpty(_status))
             {
                 int left = whaleRect.Right + NativeMethods.Scale(6, _scale);
                 var label = new Rectangle(left, 0, Math.Max(0, _copyRect.Left - left), _footerPanel.Height);
                 TextRenderer.DrawText(g, (SelectionTruncated ? "仅选区开头  " : "") + _status, _commandsFont, label, _palette.TextMuted,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
             }
 
-            // Bottom-right: exact 1:1 16x16 monochrome black pixel-art icons (Copy, Refresh, Pin)
-            int iconSz = NativeMethods.Scale(16, _scale);
+            int iconSz = NativeMethods.Scale(18, _scale);
             DrawFooterButton(g, _copyRect, _hoveredFooterBtn == 0, false, (gr, box, col) =>
             {
                 PixelIcons.DrawCopy(gr, box, _copiedFeedback ? _palette.SuccessFg : col, _copiedFeedback);
@@ -782,27 +781,8 @@ namespace DshSelect
             int iconSz)
         {
             if (active || hovered)
-            {
-                Color pillBg = active
-                    ? (_palette.Dark ? Color.FromArgb(52, 52, 62) : Color.FromArgb(232, 234, 240))
-                    : _palette.HoverBg;
-                using (var gp = PixelIcons.CreateRoundedRect(rect, 6f * _scale))
-                using (var br = new SolidBrush(pillBg))
-                {
-                    g.FillPath(br, gp);
-                    if (active)
-                    {
-                        using (var pen = new Pen(_palette.Border, 1f))
-                        {
-                            g.DrawPath(pen, gp);
-                        }
-                    }
-                }
-            }
-
-            Color fg = active
-                ? _palette.PixelInk
-                : (hovered ? _palette.PixelInk : _palette.PixelMuted);
+                PixelIcons.Box(g, rect, 8 * _scale, active ? _palette.AccentSoft : _palette.HoverBg, Color.Empty);
+            Color fg = active || hovered ? _palette.AccentBlue : _palette.TextSecondary;
 
             var box = new Rectangle(
                 rect.X + (rect.Width - iconSz) / 2,

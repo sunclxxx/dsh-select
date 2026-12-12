@@ -348,7 +348,7 @@ namespace DshSelect
         public void HandleExternalWheel(int wheelDelta)
         {
             if (!Visible || !_modelListOpen) return;
-            int rowH = NativeMethods.Scale(27, _scale);
+            int rowH = NativeMethods.Scale(32, _scale);
             int totalH = _listRows.Count * rowH;
             int maxScroll = Math.Max(0, totalH - (_listViewportRect.Height - NativeMethods.Scale(6, _scale)));
             if (maxScroll <= 0) return;
@@ -440,25 +440,25 @@ namespace DshSelect
         private void RecalcSizeAndLayout()
         {
             _scale = NativeMethods.GetDpiScale(IsHandleCreated ? Handle : IntPtr.Zero);
-            int pad = NativeMethods.Scale(13, _scale);
-            int width = NativeMethods.Scale(296, _scale);
+            int pad = NativeMethods.Scale(16, _scale);
+            int width = NativeMethods.Scale(326, _scale);
             int y = NativeMethods.Scale(10, _scale);
 
-            // Top row: Label "模型" + top-right pixel gear settings button
-            int headerH = NativeMethods.Scale(22, _scale);
-            int gearBtnSz = NativeMethods.Scale(22, _scale);
+            // Top row: Label "模型" + top-right gear settings button
+            int headerH = NativeMethods.Scale(28, _scale);
+            int gearBtnSz = NativeMethods.Scale(28, _scale);
             _settingsBtnRect = new Rectangle(width - pad - gearBtnSz, y, gearBtnSz, gearBtnSz);
             y += headerH + NativeMethods.Scale(4, _scale);
 
             // Model selector button
-            int btnH = NativeMethods.Scale(30, _scale);
+            int btnH = NativeMethods.Scale(36, _scale);
             _modelBtnRect = new Rectangle(pad, y, width - pad * 2, btnH);
             y += btnH + NativeMethods.Scale(6, _scale);
 
             // Optional inline scrollable model list
             if (_modelListOpen)
             {
-                int rowH = NativeMethods.Scale(27, _scale);
+                int rowH = NativeMethods.Scale(32, _scale);
                 int maxVisibleRows = Math.Min(6, Math.Max(1, _listRows.Count));
                 int listH = maxVisibleRows * rowH + NativeMethods.Scale(6, _scale);
                 _listViewportRect = new Rectangle(pad, y, width - pad * 2, listH);
@@ -472,7 +472,7 @@ namespace DshSelect
                 y += NativeMethods.Scale(6, _scale);
             }
 
-            // Section 2: 图3 Discrete Capsule Pill Reasoning Slider
+            // Section 2: Reasoning effort
             int readoutH = NativeMethods.Scale(ReasoningSliderPainter.ReadoutHeightDip, _scale);
             _sliderReadoutRect = new Rectangle(pad, y, width - pad * 2, readoutH);
             y += readoutH;
@@ -604,7 +604,7 @@ namespace DshSelect
             }
             else if (_modelListOpen && _listViewportRect.Contains(e.Location))
             {
-                int rowH = NativeMethods.Scale(27, _scale);
+                int rowH = NativeMethods.Scale(32, _scale);
                 int idx = (e.Location.Y - _listViewportRect.Y - NativeMethods.Scale(3, _scale) + _listScrollOffset) / rowH;
                 if (idx >= 0 && idx < _listRows.Count && !_listRows[idx].IsHeader)
                 {
@@ -720,7 +720,7 @@ namespace DshSelect
 
             if (_modelListOpen && _listViewportRect.Contains(e.Location))
             {
-                int rowH = NativeMethods.Scale(27, _scale);
+                int rowH = NativeMethods.Scale(32, _scale);
                 int idx = (e.Location.Y - _listViewportRect.Y - NativeMethods.Scale(3, _scale) + _listScrollOffset) / rowH;
                 if (idx >= 0 && idx < _listRows.Count && !_listRows[idx].IsHeader)
                 {
@@ -812,13 +812,13 @@ namespace DshSelect
                 g.DrawRectangle(borderPen, 0, 0, Width - 1, Height - 1);
             }
 
-            int pad = NativeMethods.Scale(13, _scale);
-            using (var labelFont = new Font(NativeMethods.UiFontName, 8.0f, FontStyle.Regular, GraphicsUnit.Point))
-            using (var itemFont = new Font(NativeMethods.UiFontName, 8.6f, FontStyle.Regular, GraphicsUnit.Point))
-            using (var subFont = new Font(NativeMethods.UiFontName, 7.8f, FontStyle.Regular, GraphicsUnit.Point))
+            int pad = NativeMethods.Scale(16, _scale);
+            using (var labelFont = new Font(NativeMethods.UiFontName, 14f * _scale, FontStyle.Bold, GraphicsUnit.Pixel))
+            using (var itemFont = new Font(NativeMethods.UiFontName, 13f * _scale, FontStyle.Regular, GraphicsUnit.Pixel))
+            using (var subFont = new Font(NativeMethods.UiFontName, 11.75f * _scale, FontStyle.Regular, GraphicsUnit.Pixel))
             {
-                // Section 1: 模型 + right-aligned native settings button (pixel gear)
-                DrawCenteredString(g, "模型", labelFont, _palette.TextMuted,
+                // Section 1: 模型 + right-aligned native settings button (gear)
+                DrawCenteredString(g, "模型与推理", labelFont, _palette.TextPrimary,
                     new RectangleF(pad, _settingsBtnRect.Y, _settingsBtnRect.X - pad - NativeMethods.Scale(6, _scale), _settingsBtnRect.Height),
                     StringAlignment.Near);
 
@@ -831,38 +831,35 @@ namespace DshSelect
                         g.FillPath(bg, gp);
                     }
                 }
-                int gearSz = NativeMethods.Scale(16, _scale);
+                int gearSz = NativeMethods.Scale(20, _scale);
                 var gearIconRect = new Rectangle(
                     _settingsBtnRect.X + (_settingsBtnRect.Width - gearSz) / 2,
                     _settingsBtnRect.Y + (_settingsBtnRect.Height - gearSz) / 2,
                     gearSz,
                     gearSz
                 );
-                PixelIcons.DrawSettings(g, gearIconRect, gearHover ? _palette.PixelInk : _palette.PixelMuted);
+                PixelIcons.DrawSettings(g, gearIconRect, gearHover ? _palette.AccentBlue : _palette.PixelMuted);
 
                 // Model selector button
                 using (var gp = PixelIcons.CreateRoundedRect(_modelBtnRect, 7f * _scale))
                 using (var bg = new SolidBrush(_hoverKind == 1 ? _palette.HoverBg : _palette.SurfaceSubtle))
-                using (var pen = new Pen(_modelListOpen ? _palette.PixelInk : _palette.Border, 1f))
+                using (var pen = new Pen(_modelListOpen ? _palette.AccentBlue : _palette.Border, 1f))
                 {
                     g.FillPath(bg, gp);
                     g.DrawPath(pen, gp);
                 }
 
                 string modelDisplay;
-                string effectiveModelName;
                 var effectiveModel = ResolveEffectiveCatalogModel();
                 if (string.IsNullOrEmpty(_selProvider) || string.IsNullOrEmpty(_selModel))
                 {
                     modelDisplay = !string.IsNullOrEmpty(_catalog.DefaultModel)
                         ? "跟随默认 · " + (effectiveModel != null ? effectiveModel.Name : _catalog.DefaultModel)
                         : "跟随 DSH 默认模型";
-                    effectiveModelName = effectiveModel != null ? effectiveModel.Name : (!string.IsNullOrEmpty(_catalog.DefaultModel) ? _catalog.DefaultModel : "DSH 默认模型");
                 }
                 else
                 {
                     modelDisplay = effectiveModel != null ? effectiveModel.Name : _selModel;
-                    effectiveModelName = modelDisplay;
                 }
 
                 var modelTextRect = new RectangleF(
@@ -873,7 +870,7 @@ namespace DshSelect
                 );
                 DrawCenteredString(g, modelDisplay, itemFont, _palette.TextPrimary, modelTextRect, StringAlignment.Near);
 
-                int chevSz = NativeMethods.Scale(12, _scale);
+                int chevSz = NativeMethods.Scale(16, _scale);
                 var chevRect = new Rectangle(
                     _modelBtnRect.Right - chevSz - NativeMethods.Scale(9, _scale),
                     _modelBtnRect.Y + (_modelBtnRect.Height - chevSz) / 2,
@@ -897,7 +894,7 @@ namespace DshSelect
                     g.SetClip(new Rectangle(_listViewportRect.X + 1, _listViewportRect.Y + 1, _listViewportRect.Width - 2, _listViewportRect.Height - 2));
                     try
                     {
-                        int rowH = NativeMethods.Scale(27, _scale);
+                        int rowH = NativeMethods.Scale(32, _scale);
                         int topY = _listViewportRect.Y + NativeMethods.Scale(3, _scale) - _listScrollOffset;
                         for (int i = 0; i < _listRows.Count; i++)
                         {
@@ -923,22 +920,22 @@ namespace DshSelect
                             if (hovered || selected)
                             {
                                 using (var rp = PixelIcons.CreateRoundedRect(rRect, 5f * _scale))
-                                using (var br = new SolidBrush(hovered ? _palette.HoverBg : ThemePalette.Blend(_palette.SurfaceSubtle, _palette.HoverBg, 0.72f)))
+                                using (var br = new SolidBrush(selected ? _palette.AccentSoft : _palette.HoverBg))
                                 {
                                     g.FillPath(br, rp);
                                 }
                             }
 
-                            int chkSz = NativeMethods.Scale(12, _scale);
+                            int chkSz = NativeMethods.Scale(16, _scale);
                             int rightReserve = NativeMethods.Scale(10, _scale);
                             if (selected)
                             {
-                                PixelIcons.DrawCheck(g, new Rectangle(rRect.Right - chkSz - NativeMethods.Scale(6, _scale), rRect.Y + (rRect.Height - chkSz) / 2, chkSz, chkSz), _palette.PixelInk);
+                                PixelIcons.DrawCheck(g, new Rectangle(rRect.Right - chkSz - NativeMethods.Scale(6, _scale), rRect.Y + (rRect.Height - chkSz) / 2, chkSz, chkSz), _palette.AccentBlue);
                                 rightReserve += chkSz + NativeMethods.Scale(4, _scale);
                             }
                             if (!string.IsNullOrEmpty(row.BadgeLabel))
                             {
-                                int badgeW = NativeMethods.Scale(row.BadgeLabel.Length >= 4 ? 46 : 36, _scale);
+                                int badgeW = NativeMethods.Scale(row.BadgeLabel.Length >= 4 ? 55 : 42, _scale);
                                 var badgeRect = new RectangleF(rRect.Right - rightReserve - badgeW, rRect.Y, badgeW, rRect.Height);
                                 DrawCenteredString(g, row.BadgeLabel, subFont, _palette.TextMuted, badgeRect, StringAlignment.Far);
                                 rightReserve += badgeW + NativeMethods.Scale(4, _scale);
@@ -956,14 +953,14 @@ namespace DshSelect
                                     int subMaxW = textMaxW - labelW - gapW;
                                     if (subMaxW >= NativeMethods.Scale(34, _scale))
                                     {
-                                        DrawCenteredString(g, row.Label, itemFont, selected ? _palette.TextPrimary : _palette.TextSecondary,
+                                        DrawCenteredString(g, row.Label, itemFont, selected ? _palette.AccentBlue : _palette.TextSecondary,
                                             new RectangleF(textLeft, rRect.Y, labelW + 2, rRect.Height), StringAlignment.Near);
                                         DrawCenteredString(g, row.SubLabel, subFont, _palette.TextMuted,
                                             new RectangleF(textLeft + labelW + gapW, rRect.Y, subMaxW, rRect.Height), StringAlignment.Near);
                                     }
                                     else
                                     {
-                                        DrawCenteredString(g, row.Label, itemFont, selected ? _palette.TextPrimary : _palette.TextSecondary,
+                                        DrawCenteredString(g, row.Label, itemFont, selected ? _palette.AccentBlue : _palette.TextSecondary,
                                             new RectangleF(textLeft, rRect.Y, textMaxW, rRect.Height), StringAlignment.Near);
                                     }
                                 }
@@ -971,7 +968,7 @@ namespace DshSelect
                             else
                             {
                                 var txtRect = new RectangleF(textLeft, rRect.Y, textMaxW, rRect.Height);
-                                DrawCenteredString(g, row.Label, itemFont, selected ? _palette.TextPrimary : _palette.TextSecondary, txtRect, StringAlignment.Near);
+                                DrawCenteredString(g, row.Label, itemFont, selected ? _palette.AccentBlue : _palette.TextSecondary, txtRect, StringAlignment.Near);
                             }
                         }
                     }
@@ -994,7 +991,6 @@ namespace DshSelect
                     hoverStopIdx,
                     _draggingSlider,
                     animX,
-                    effectiveModelName,
                     _palette,
                     _scale,
                     _sliderPressAnim
@@ -1008,7 +1004,7 @@ namespace DshSelect
                 }
 
                 // Footer row: Pixel Checkbox + "仅本次" + status hint (perfectly vertically centered)
-                int boxSz = NativeMethods.Scale(14, _scale);
+                int boxSz = NativeMethods.Scale(17, _scale);
                 var boxRect = new Rectangle(_onlyOnceRect.X, _onlyOnceRect.Y + (_onlyOnceRect.Height - boxSz) / 2, boxSz, boxSz);
                 using (var gp = PixelIcons.CreateRoundedRect(boxRect, 3f * _scale))
                 using (var bg = new SolidBrush(_onlyThisTime ? _palette.ActivePillBg : _palette.SurfaceSubtle))
@@ -1024,9 +1020,9 @@ namespace DshSelect
                 }
 
                 var cbTextRect = new RectangleF(boxRect.Right + NativeMethods.Scale(7, _scale), _onlyOnceRect.Y, NativeMethods.Scale(80, _scale), _onlyOnceRect.Height);
-                DrawCenteredString(g, "仅本次", itemFont, _palette.TextPrimary, cbTextRect, StringAlignment.Near);
+                DrawCenteredString(g, "仅本次使用", itemFont, _palette.TextPrimary, cbTextRect, StringAlignment.Near);
 
-                string hint = _onlyThisTime ? "不改 DSH 默认" : "同步更新默认";
+                string hint = _onlyThisTime ? "保留 DSH 默认设置" : "同步为 DSH 默认设置";
                 DrawCenteredString(g, hint, subFont, _palette.TextMuted, _onlyOnceRect, StringAlignment.Far);
             }
         }

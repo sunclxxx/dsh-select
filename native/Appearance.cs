@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 namespace DshSelect
 {
-    // Codex monochrome neutral palette matching dsh-lite exact dark/light tones
+    // Shared surface, text and interaction colors for the desktop windows.
     internal sealed class ThemePalette
     {
         public readonly bool Dark;
@@ -33,70 +33,35 @@ namespace DshSelect
         public readonly Color AccentBlue;
         public readonly Color AccentTrackFill;
         public readonly Color SliderTrackBg;
-        public readonly Color SliderThumbBg;
-        public readonly Color SliderThumbBorder;
-        public readonly Color SliderDotFilled;
         public readonly Color SliderDotUnfilled;
+        public readonly Color AccentSoft;
 
         public ThemePalette(bool dark)
         {
             Dark = dark;
-            if (dark)
-            {
-                Surface = Color.FromArgb(24, 24, 28);           // #18181C
-                SurfaceSubtle = Color.FromArgb(32, 32, 38);     // #202026
-                Border = Color.FromArgb(50, 50, 58);            // #32323A
-                Separator = Color.FromArgb(40, 40, 47);         // #28282F
-                HoverBg = Color.FromArgb(43, 43, 51);           // #2B2B33
-                ActivePillBg = Color.FromArgb(240, 242, 246);   // Inverted crisp off-white
-                ActivePillFg = Color.FromArgb(18, 18, 22);      // Deep ink
-                TextPrimary = Color.FromArgb(242, 242, 246);    // #F2F2F6
-                TextSecondary = Color.FromArgb(170, 170, 182);  // #AAAAB6
-                TextMuted = Color.FromArgb(124, 124, 138);      // #7C7C8A
-                PixelInk = Color.FromArgb(240, 242, 246);       // Exact dsh-lite dark whaleDark
-                PixelMid = Color.FromArgb(198, 204, 216);       // Exact dsh-lite dark whaleMid
-                PixelMuted = Color.FromArgb(150, 152, 164);     // Muted dark icon
-                SuccessFg = Color.FromArgb(74, 222, 128);       // #4ADE80
-                ErrorFg = Color.FromArgb(248, 113, 113);        // #F87171
-                CodeFg = Color.FromArgb(212, 216, 226);         // Clean monochrome code tint
-                TooltipBg = Color.FromArgb(38, 38, 45);
-                TooltipFg = Color.FromArgb(240, 242, 246);
-                AccentBlue = Color.FromArgb(79, 156, 249);      // #4F9CF9
-                AccentTrackFill = Color.FromArgb(47, 129, 247); // #2F81F7
-                SliderTrackBg = Color.FromArgb(43, 44, 53);     // #2B2C35
-                SliderThumbBg = Color.FromArgb(248, 250, 252);  // #F8FAFC
-                SliderThumbBorder = Color.FromArgb(71, 75, 89); // #474B59
-                SliderDotFilled = Color.FromArgb(160, 255, 255, 255);
-                SliderDotUnfilled = Color.FromArgb(107, 109, 124); // #6B6D7C
-            }
-            else
-            {
-                Surface = Color.FromArgb(255, 255, 255);        // #FFFFFF
-                SurfaceSubtle = Color.FromArgb(245, 245, 248);  // #F5F5F8
-                Border = Color.FromArgb(222, 222, 230);         // #DEDEE6
-                Separator = Color.FromArgb(236, 236, 241);      // #ECECF1
-                HoverBg = Color.FromArgb(240, 240, 244);        // #F0F0F4
-                ActivePillBg = Color.FromArgb(28, 32, 41);      // Exact dsh-lite ink pill
-                ActivePillFg = Color.FromArgb(255, 255, 255);   // Pure white
-                TextPrimary = Color.FromArgb(24, 24, 28);       // #18181C
-                TextSecondary = Color.FromArgb(92, 92, 104);    // #5C5C68
-                TextMuted = Color.FromArgb(110, 112, 126);      // #6E707E (>= 4.5:1 contrast on light surfaces)
-                PixelInk = Color.FromArgb(28, 32, 41);          // Exact dsh-lite light whaleDark
-                PixelMid = Color.FromArgb(62, 70, 86);          // Exact dsh-lite light whaleMid
-                PixelMuted = Color.FromArgb(88, 94, 108);       // Subtle dark gray icon
-                SuccessFg = Color.FromArgb(22, 163, 74);        // #16A34A
-                ErrorFg = Color.FromArgb(220, 38, 38);          // #DC2626
-                CodeFg = Color.FromArgb(52, 58, 72);            // Clean monochrome code ink
-                TooltipBg = Color.FromArgb(24, 26, 32);
-                TooltipFg = Color.FromArgb(250, 250, 252);
-                AccentBlue = Color.FromArgb(25, 118, 210);      // #1976D2
-                AccentTrackFill = Color.FromArgb(25, 118, 210); // #1976D2
-                SliderTrackBg = Color.FromArgb(229, 231, 235);  // #E5E7EB
-                SliderThumbBg = Color.FromArgb(255, 255, 255);  // #FFFFFF
-                SliderThumbBorder = Color.FromArgb(209, 213, 219); // #D1D5DB
-                SliderDotFilled = Color.FromArgb(110, 12, 45, 95);
-                SliderDotUnfilled = Color.FromArgb(156, 163, 175); // #9CA3AF
-            }
+            Surface = dark ? Color.FromArgb(23, 29, 41) : Color.FromArgb(255, 255, 255);
+            SurfaceSubtle = dark ? Color.FromArgb(32, 40, 56) : Color.FromArgb(244, 247, 251);
+            Border = dark ? Color.FromArgb(57, 70, 90) : Color.FromArgb(216, 224, 235);
+            Separator = dark ? Color.FromArgb(44, 56, 75) : Color.FromArgb(232, 237, 244);
+            HoverBg = dark ? Color.FromArgb(48, 60, 80) : Color.FromArgb(233, 239, 248);
+            ActivePillBg = dark ? Color.FromArgb(55, 99, 217) : Color.FromArgb(48, 94, 219);
+            ActivePillFg = Color.White;
+            TextPrimary = dark ? Color.FromArgb(239, 244, 252) : Color.FromArgb(23, 36, 58);
+            TextSecondary = dark ? Color.FromArgb(197, 208, 225) : Color.FromArgb(66, 82, 107);
+            TextMuted = dark ? Color.FromArgb(166, 181, 203) : Color.FromArgb(89, 106, 131);
+            SuccessFg = dark ? Color.FromArgb(102, 223, 188) : Color.FromArgb(5, 119, 85);
+            ErrorFg = dark ? Color.FromArgb(255, 150, 165) : Color.FromArgb(186, 50, 72);
+            CodeFg = dark ? Color.FromArgb(211, 225, 250) : Color.FromArgb(52, 73, 103);
+            TooltipBg = dark ? Color.FromArgb(51, 67, 90) : Color.FromArgb(26, 38, 60);
+            TooltipFg = dark ? Color.FromArgb(247, 250, 255) : Color.FromArgb(255, 255, 255);
+            AccentBlue = dark ? Color.FromArgb(150, 184, 255) : Color.FromArgb(36, 84, 206);
+            AccentSoft = dark ? Color.FromArgb(37, 57, 98) : Color.FromArgb(234, 240, 255);
+            AccentTrackFill = dark ? Color.FromArgb(132, 168, 255) : Color.FromArgb(55, 105, 234);
+            SliderTrackBg = dark ? Color.FromArgb(67, 82, 108) : Color.FromArgb(220, 228, 239);
+            SliderDotUnfilled = dark ? Color.FromArgb(131, 151, 184) : Color.FromArgb(147, 165, 192);
+            PixelInk = TextPrimary;
+            PixelMid = TextSecondary;
+            PixelMuted = TextMuted;
         }
 
         public static Color Blend(Color a, Color b, float t)
@@ -110,10 +75,7 @@ namespace DshSelect
         }
     }
 
-    /// <summary>
-    /// Unified black/monochrome pixel-art icon set matching dsh-lite's exact pixel whale aesthetic.
-    /// Every glyph is rendered with NearestNeighbor crisp pixel blocks (zero blur).
-    /// </summary>
+    // Preserve the original pixel logo. Action glyphs use DPI-scaled strokes.
     internal static class PixelIcons
     {
         // 20x20 monochrome pixel-art signature brand icon:
@@ -140,296 +102,6 @@ namespace DshSelect
             ".........##.........",
             ".........##.........",
             "....############...."
-        };
-
-        // 16x16 pixel-art Translate (文 / A)
-        private static readonly string[] Translate16 = new string[]
-        {
-            "................",
-            "....##..........",
-            ".########.......",
-            "....##..........",
-            "..##..##........",
-            "..##..##........",
-            "...####.........",
-            "..##..##...##...",
-            ".##....#..####..",
-            ".........##..##.",
-            ".........##..##.",
-            ".........######.",
-            ".........##..##.",
-            ".........##..##.",
-            "................",
-            "................"
-        };
-
-        // 16x16 pixel-art Explain (Lightbulb with rays)
-        private static readonly string[] Explain16 = new string[]
-        {
-            ".......##.......",
-            "..#..........#..",
-            ".....######.....",
-            "....##....##....",
-            "...##......##...",
-            "...##......##...",
-            "...##......##...",
-            "....##....##....",
-            ".....##..##.....",
-            ".....######.....",
-            "................",
-            ".....######.....",
-            ".....######.....",
-            "......####......",
-            "................",
-            "................"
-        };
-
-        // 16x16 pixel-art Optimize Prompt (AI Sparkles)
-        private static readonly string[] Optimize16 = new string[]
-        {
-            "................",
-            "......##........",
-            "......##....#...",
-            ".....####..###..",
-            ".....####...#...",
-            "....######......",
-            ".############...",
-            ".############...",
-            "....######......",
-            ".....####.......",
-            ".....####..#....",
-            "......##..###...",
-            "......##...#....",
-            "................",
-            "................",
-            "................"
-        };
-
-        // 16x16 pixel-art Right Chevron (>)
-        private static readonly string[] ChevronRight16 = new string[]
-        {
-            "................",
-            "................",
-            "................",
-            ".....##.........",
-            "......##........",
-            ".......##.......",
-            "........##......",
-            ".........##.....",
-            ".........##.....",
-            "........##......",
-            ".......##.......",
-            "......##........",
-            ".....##.........",
-            "................",
-            "................",
-            "................"
-        };
-
-        // 16x16 pixel-art Left Chevron (<)
-        private static readonly string[] ChevronLeft16 = new string[]
-        {
-            "................",
-            "................",
-            "................",
-            ".........##.....",
-            "........##......",
-            ".......##.......",
-            "......##........",
-            ".....##.........",
-            ".....##.........",
-            "......##........",
-            ".......##.......",
-            "........##......",
-            ".........##.....",
-            "................",
-            "................",
-            "................"
-        };
-
-        // 16x16 pixel-art Down Chevron (v) — exact 90-degree clockwise rotation of ChevronRight16
-        private static readonly string[] ChevronDown16 = new string[]
-        {
-            "................",
-            "................",
-            "................",
-            "................",
-            "................",
-            "...#........#...",
-            "...##......##...",
-            "....##....##....",
-            ".....##..##.....",
-            "......####......",
-            ".......##.......",
-            "................",
-            "................",
-            "................",
-            "................",
-            "................"
-        };
-
-        // 16x16 pixel-art Settings Gear (classic 8-tooth symmetric monochrome matching dsh-lite)
-        private static readonly string[] Settings16 = new string[]
-        {
-            "................",
-            ".......##.......",
-            "..##...##...##..",
-            "..###.####.###..",
-            "...##########...",
-            "...####..####...",
-            "...###....###...",
-            ".#####....#####.",
-            ".#####....#####.",
-            "...###....###...",
-            "...####..####...",
-            "...##########...",
-            "..###.####.###..",
-            "..##...##...##..",
-            ".......##.......",
-            "................"
-        };
-
-        // 16x16 pixel-art Close (x)
-        private static readonly string[] Close16 = new string[]
-        {
-            "................",
-            "................",
-            "................",
-            "...##......##...",
-            "....##....##....",
-            ".....##..##.....",
-            "......####......",
-            ".......##.......",
-            ".......##.......",
-            "......####......",
-            ".....##..##.....",
-            "....##....##....",
-            "...##......##...",
-            "................",
-            "................",
-            "................"
-        };
-
-        // 12x12 pixel-art Down Chevron (v)
-        private static readonly string[] ChevronDown12 = new string[]
-        {
-            "............",
-            "............",
-            "............",
-            ".##......##.",
-            "..##....##..",
-            "...##..##...",
-            "....####....",
-            ".....##.....",
-            "............",
-            "............",
-            "............",
-            "............"
-        };
-
-        // 16x16 pixel-art Copy (overlapping documents)
-        private static readonly string[] Copy16 = new string[]
-        {
-            "................",
-            "..########......",
-            "..##....##......",
-            "..##............",
-            "..##..########..",
-            "..##..##....##..",
-            "..##..##....##..",
-            "..##..##....##..",
-            "..##..##....##..",
-            "..##..##....##..",
-            "......##....##..",
-            "......##....##..",
-            "......########..",
-            "................",
-            "................",
-            "................"
-        };
-
-        // 16x16 pixel-art Checkmark (✓)
-        private static readonly string[] Check16 = new string[]
-        {
-            "................",
-            "................",
-            "................",
-            ".............##.",
-            "............##..",
-            "...........##...",
-            "..........##....",
-            "..##.....##.....",
-            "...##...##......",
-            "....##.##.......",
-            ".....###........",
-            "......#.........",
-            "................",
-            "................",
-            "................",
-            "................"
-        };
-
-        // 16x16 pixel-art Refresh (circular reload arrow)
-        private static readonly string[] Refresh16 = new string[]
-        {
-            "................",
-            ".....######.....",
-            "...###....###...",
-            "..##.......###..",
-            "..##.......####.",
-            "..##......#####.",
-            "..##............",
-            "..##............",
-            "..##............",
-            "..##........##..",
-            "..##........##..",
-            "...###....###...",
-            ".....######.....",
-            "................",
-            "................",
-            "................"
-        };
-
-        // 16x16 pixel-art Pin (unpinned outline)
-        private static readonly string[] PinOutline16 = new string[]
-        {
-            "................",
-            "....########....",
-            "....##....##....",
-            ".....##..##.....",
-            ".....##..##.....",
-            ".....##..##.....",
-            "....##....##....",
-            "...##......##...",
-            "...##########...",
-            ".......##.......",
-            ".......##.......",
-            ".......##.......",
-            ".......##.......",
-            ".......##.......",
-            "................",
-            "................"
-        };
-
-        // 16x16 pixel-art Pin (pinned solid filled)
-        private static readonly string[] PinFilled16 = new string[]
-        {
-            "................",
-            "....########....",
-            "....########....",
-            ".....######.....",
-            ".....######.....",
-            ".....######.....",
-            "....########....",
-            "...##########...",
-            "...##########...",
-            ".......##.......",
-            ".......##.......",
-            ".......##.......",
-            ".......##.......",
-            ".......##.......",
-            "................",
-            "................"
         };
 
         private static readonly Dictionary<string, Bitmap> SpriteCache = new Dictionary<string, Bitmap>();
@@ -483,64 +155,105 @@ namespace DshSelect
             DrawGrid(g, "whale", Whale20, rect, primary, secondary);
         }
 
-        public static void DrawAction(Graphics g, string actionId, Rectangle rect, Color color)
+        public static void Box(Graphics g, RectangleF r, float radius, Color fill, Color line)
         {
-            string key = actionId == "translate" ? "tr" : (actionId == "explain" ? "ex" : "op");
-            string[] grid = actionId == "translate"
-                ? Translate16
-                : (actionId == "explain" ? Explain16 : Optimize16);
-            DrawGrid(g, key, grid, rect, color, color);
+            if (r.Width < 2 || r.Height < 2) return;
+            r.Width--; r.Height--;
+            using (var path = CreateRoundedRect(r, radius))
+            {
+                if (!fill.IsEmpty) using (var brush = new SolidBrush(fill)) g.FillPath(brush, path);
+                if (!line.IsEmpty) using (var pen = new Pen(line)) g.DrawPath(pen, path);
+            }
         }
 
-        public static void DrawChevronRight(Graphics g, Rectangle rect, Color color)
+        public static void DrawAction(Graphics g, string id, Rectangle rect, Color color)
         {
-            DrawGrid(g, "cr", ChevronRight16, rect, color, color);
+            Glyph(g, id == "translate" || id == "explain" ? id : "optimize", rect, color);
         }
 
-        public static void DrawChevronLeft(Graphics g, Rectangle rect, Color color)
+        public static void Glyph(Graphics g, string name, Rectangle rect, Color ink)
         {
-            DrawGrid(g, "cl", ChevronLeft16, rect, color, color);
+            if (rect.Width < 1 || rect.Height < 1 || string.IsNullOrEmpty(name)) return;
+            var state = g.Save();
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.Default;
+            g.TranslateTransform(rect.Left, rect.Top);
+            g.ScaleTransform(rect.Width / 20f, rect.Height / 20f);
+            using (var p = new Pen(ink, 1.65f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+            using (var b = new SolidBrush(ink))
+            {
+                switch (name)
+                {
+                    case "translate":
+                        g.DrawLine(p, 2, 5, 12, 5); g.DrawLine(p, 7, 2, 7, 5);
+                        g.DrawBezier(p, 10, 5, 10, 9, 6, 13, 2, 14);
+                        g.DrawBezier(p, 4, 8, 5, 10, 7, 12, 9, 13);
+                        g.DrawLines(p, new[] { new Point(10, 17), new Point(14, 8), new Point(18, 17) });
+                        g.DrawLine(p, 12, 14, 16, 14);
+                        break;
+                    case "explain":
+                        g.DrawArc(p, 4, 2, 12, 12, 135, 270);
+                        g.DrawLine(p, 6, 12, 7, 14); g.DrawLine(p, 14, 12, 13, 14);
+                        g.DrawLine(p, 7, 14, 13, 14); g.DrawLine(p, 8, 17, 12, 17);
+                        g.DrawArc(p, 7, 5, 6, 6, 180, 70); break;
+                    case "optimize":
+                        using (var star = new GraphicsPath())
+                        {
+                            star.AddBezier(8, 3, 9, 8, 10, 9, 15, 10);
+                            star.AddBezier(15, 10, 10, 11, 9, 12, 8, 17);
+                            star.AddBezier(8, 17, 7, 12, 6, 11, 1, 10);
+                            star.AddBezier(1, 10, 6, 9, 7, 8, 8, 3);
+                            g.DrawPath(p, star);
+                        }
+                        g.DrawLine(p, 16, 2, 16, 6); g.DrawLine(p, 14, 4, 18, 4);
+                        g.FillEllipse(b, 14, 14, 3, 3); break;
+                    case "settings":
+                        g.DrawEllipse(p, 4, 4, 12, 12); g.DrawEllipse(p, 8, 8, 4, 4);
+                        g.TranslateTransform(10, 10);
+                        for (int i = 0; i < 8; ++i) { g.DrawLine(p, 0, 6, 0, 8); g.RotateTransform(45); }
+                        break;
+                    case "copy":
+                        using (var box = CreateRoundedRect(new RectangleF(7, 7, 10, 11), 2)) g.DrawPath(p, box);
+                        g.DrawLines(p, new[] { new Point(3, 13), new Point(3, 3), new Point(12, 3) }); break;
+                    case "pin": case "pinned":
+                        var pin = new[] { new Point(5, 3), new Point(15, 3), new Point(14, 4), new Point(14, 9),
+                            new Point(17, 12), new Point(3, 12), new Point(6, 9), new Point(6, 4) };
+                        if (name == "pinned") g.FillPolygon(b, pin);
+                        g.DrawPolygon(p, pin); g.DrawLine(p, 10, 12, 10, 18); break;
+                    case "refresh":
+                        g.DrawArc(p, 3, 3, 14, 14, 25, 311);
+                        g.DrawLines(p, new[] { new Point(12, 7), new Point(17, 7), new Point(17, 2) }); break;
+                    case "close": g.DrawLine(p, 5, 5, 15, 15); g.DrawLine(p, 15, 5, 5, 15); break;
+                    case "check": g.DrawLines(p, new[] { new Point(3, 10), new Point(8, 15), new Point(17, 5) }); break;
+                    case "right": g.DrawLines(p, new[] { new Point(8, 5), new Point(13, 10), new Point(8, 15) }); break;
+                    case "down": g.DrawLines(p, new[] { new Point(5, 8), new Point(10, 13), new Point(15, 8) }); break;
+                    case "more": for (int x = 4; x <= 16; x += 6) g.FillEllipse(b, x - 1.5f, 8.5f, 3, 3); break;
+                    case "chat":
+                        g.DrawPolygon(p, new[] { new Point(3, 3), new Point(17, 3), new Point(17, 14), new Point(9, 14),
+                            new Point(4, 18), new Point(4, 14), new Point(3, 14) });
+                        g.DrawLine(p, 7, 8, 13, 8); break;
+                    case "save":
+                        g.DrawPolygon(p, new[] { new Point(4, 3), new Point(16, 3), new Point(16, 17), new Point(10, 13), new Point(4, 17) }); break;
+                    case "compare":
+                        using (var box = CreateRoundedRect(new RectangleF(2, 3, 16, 14), 2)) g.DrawPath(p, box);
+                        g.DrawLine(p, 10, 3, 10, 17); break;
+                    case "send":
+                        g.DrawLine(p, 10, 17, 10, 3);
+                        g.DrawLines(p, new[] { new Point(4, 9), new Point(10, 3), new Point(16, 9) }); break;
+                }
+            }
+            g.Restore(state);
         }
 
-        public static void DrawChevronDown(Graphics g, Rectangle rect, Color color)
-        {
-            DrawGrid(g, "cd", ChevronDown12, rect, color, color);
-        }
-
-        public static void DrawChevronDown16(Graphics g, Rectangle rect, Color color)
-        {
-            DrawGrid(g, "cd16", ChevronDown16, rect, color, color);
-        }
-
-        public static void DrawSettings(Graphics g, Rectangle rect, Color color)
-        {
-            DrawGrid(g, "cfg", Settings16, rect, color, color);
-        }
-
-        public static void DrawClose(Graphics g, Rectangle rect, Color color)
-        {
-            DrawGrid(g, "cls", Close16, rect, color, color);
-        }
-
-        public static void DrawCopy(Graphics g, Rectangle rect, Color color, bool copied)
-        {
-            DrawGrid(g, copied ? "chk" : "cp", copied ? Check16 : Copy16, rect, color, color);
-        }
-
-        public static void DrawCheck(Graphics g, Rectangle rect, Color color)
-        {
-            DrawGrid(g, "chk", Check16, rect, color, color);
-        }
-
-        public static void DrawRefresh(Graphics g, Rectangle rect, Color color)
-        {
-            DrawGrid(g, "rf", Refresh16, rect, color, color);
-        }
-
-        public static void DrawPin(Graphics g, Rectangle rect, Color color, bool pinned)
-        {
-            DrawGrid(g, pinned ? "pin1" : "pin0", pinned ? PinFilled16 : PinOutline16, rect, color, color);
-        }
+        public static void DrawChevronRight(Graphics g, Rectangle r, Color c) { Glyph(g, "right", r, c); }
+        public static void DrawChevronDown(Graphics g, Rectangle r, Color c) { Glyph(g, "down", r, c); }
+        public static void DrawChevronDown16(Graphics g, Rectangle r, Color c) { Glyph(g, "down", r, c); }
+        public static void DrawSettings(Graphics g, Rectangle r, Color c) { Glyph(g, "settings", r, c); }
+        public static void DrawClose(Graphics g, Rectangle r, Color c) { Glyph(g, "close", r, c); }
+        public static void DrawCheck(Graphics g, Rectangle r, Color c) { Glyph(g, "check", r, c); }
+        public static void DrawRefresh(Graphics g, Rectangle r, Color c) { Glyph(g, "refresh", r, c); }
+        public static void DrawCopy(Graphics g, Rectangle r, Color c, bool on) { Glyph(g, on ? "check" : "copy", r, c); }
+        public static void DrawPin(Graphics g, Rectangle r, Color c, bool on) { Glyph(g, on ? "pinned" : "pin", r, c); }
 
         public static GraphicsPath CreateRoundedRect(RectangleF r, float radius)
         {

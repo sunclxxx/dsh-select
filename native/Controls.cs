@@ -9,10 +9,110 @@ using System.Windows.Forms;
 
 namespace DshSelect
 {
-    /// <summary>
-    /// Crisp non-activating layered mini tooltip pill.
-    /// Strictly uses SetWindowPos(SWP_NOACTIVATE) without touching Form.Visible so it NEVER deactivates owner/result windows.
-    /// </summary>
+    // Owner drawing keeps native button keyboard, focus and accessibility behavior.
+    internal sealed class UiButton : Button
+    {
+        public ThemePalette Palette;
+        public float ScaleFactor;
+        public string Icon = "";
+        public bool Primary, Soft, Outline, IconOnly, Dropdown, Caption, LeftAligned;
+        private bool _hover, _pressed;
+
+        public UiButton(ThemePalette palette, float scale)
+        {
+            Palette = palette;
+            ScaleFactor = scale;
+            UseMnemonic = false;
+            UseVisualStyleBackColor = false;
+            FlatStyle = FlatStyle.Flat;
+            FlatAppearance.BorderSize = 0;
+            Cursor = Cursors.Hand;
+            DoubleBuffered = true;
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hover = true; Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _hover = _pressed = false; Invalidate(); }
+        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); _pressed = true; Invalidate(); }
+        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); _pressed = false; Invalidate(); }
+        protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); AccessibleName = Text; Invalidate(); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            var t = Palette;
+            float scale = ScaleFactor;
+            bool hover = !Caption && _hover && Enabled;
+            bool focus = !Caption && Focused && ShowFocusCues;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Parent == null ? t.Surface : Parent.BackColor);
+            Color fill = Primary ? t.ActivePillBg : Soft ? t.AccentSoft : t.Surface;
+            Color ink = Primary ? t.ActivePillFg : Soft ? t.AccentBlue : ForeColor;
+            if (!Enabled && !Caption) { fill = t.SurfaceSubtle; ink = t.TextMuted; }
+            if (hover) fill = Primary ? ThemePalette.Blend(fill, Color.Black, _pressed ? .2f : .11f)
+                : Soft ? ThemePalette.Blend(fill, t.AccentBlue, _pressed ? .2f : .1f) : _pressed ? t.AccentSoft : t.HoverBg;
+            PixelIcons.Box(g, ClientRectangle, 8 * scale, fill, focus ? t.AccentBlue : Outline ? t.Border : Color.Empty);
+            if (focus && Primary)
+                PixelIcons.Box(g, Rectangle.Inflate(ClientRectangle, -3, -3), 5 * scale, Color.Empty, ink);
+
+            var flags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
+            int sz = NativeMethods.Scale(IconOnly ? 19 : 16, scale);
+            int gap = NativeMethods.Scale(5, scale);
+            int iconW = string.IsNullOrEmpty(Icon) ? 0 : sz + gap;
+            int arrowW = Dropdown ? sz : 0;
+            int textW = IconOnly ? 0 : Math.Max(0, Math.Min(Width - 2 * gap - iconW - arrowW,
+                TextRenderer.MeasureText(g, Text, Font, new Size(32767, 32767), flags & ~TextFormatFlags.EndEllipsis).Width + 2));
+            if (LeftAligned) textW = Math.Max(0, Width - arrowW - iconW - 4 * gap);
+            int x = IconOnly ? (Width - sz) / 2 : (Width - iconW - arrowW - textW) / 2;
+            if (iconW > 0)
+                PixelIcons.Glyph(g, Icon, new Rectangle(x, (Height - sz) / 2, sz, sz), ink);
+            if (textW > 0)
+                TextRenderer.DrawText(g, Text, Font, new Rectangle(x + iconW, 0, textW, Height), ink, flags);
+            if (Dropdown)
+                PixelIcons.DrawChevronDown(g, new Rectangle(x + iconW + textW, (Height - sz) / 2, sz, sz), ink);
+        }
+    }
+
+    internal sealed class MenuRenderer : ToolStripProfessionalRenderer
+    {
+        private readonly ThemePalette _theme;
+        private readonly float _scale;
+        public MenuRenderer(ThemePalette theme, float scale) { _theme = theme; _scale = scale; }
+        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e) { e.Graphics.Clear(_theme.Surface); }
+        protected override void OnRenderImageMargin(ToolStripRenderEventArgs e) { }
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+        {
+            using (var pen = new Pen(_theme.Border))
+                e.Graphics.DrawRectangle(pen, 0, 0, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1);
+        }
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+        {
+            if (!e.Item.Selected && !e.Item.Pressed) return;
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            PixelIcons.Box(e.Graphics, new Rectangle(3, 1, e.Item.Width - 6, e.Item.Height - 2),
+                7 * _scale, _theme.AccentSoft, Color.Empty);
+        }
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+        {
+            e.TextColor = !e.Item.Enabled ? _theme.TextMuted : e.Item.Selected ? _theme.AccentBlue : _theme.TextPrimary;
+            base.OnRenderItemText(e);
+        }
+        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+        {
+            PixelIcons.DrawCheck(e.Graphics, e.ImageRectangle, _theme.AccentBlue);
+        }
+        protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
+        {
+            e.ArrowColor = _theme.TextSecondary;
+            base.OnRenderArrow(e);
+        }
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+        {
+            using (var line = new Pen(_theme.Separator))
+                e.Graphics.DrawLine(line, 8, e.Item.Height / 2, e.Item.Width - 8, e.Item.Height / 2);
+        }
+    }
+
     internal sealed class MiniTooltipForm : Form
     {
         private ThemePalette _palette;
@@ -68,9 +168,9 @@ namespace DshSelect
             int padX = NativeMethods.Scale(9, _scale);
             int padY = NativeMethods.Scale(4, _scale);
             int shadow = NativeMethods.Scale(4, _scale);
-            float fontPt = Math.Max(7.5f, 8.2f * _scale);
+            float fontSize = 12.5f * _scale;
             int w, h;
-            using (var font = new Font(NativeMethods.UiFontName, fontPt, FontStyle.Regular, GraphicsUnit.Point))
+            using (var font = new Font(NativeMethods.UiFontName, fontSize, FontStyle.Regular, GraphicsUnit.Pixel))
             using (var tmp = new Bitmap(1, 1))
             using (var g = Graphics.FromImage(tmp))
             using (var sf = (StringFormat)StringFormat.GenericTypographic.Clone())
@@ -110,7 +210,7 @@ namespace DshSelect
                     g.FillPath(bg, path);
                 }
 
-                using (var font = new Font(NativeMethods.UiFontName, fontPt, FontStyle.Regular, GraphicsUnit.Point))
+                using (var font = new Font(NativeMethods.UiFontName, fontSize, FontStyle.Regular, GraphicsUnit.Pixel))
                 using (var brush = new SolidBrush(_palette.TooltipFg))
                 using (var sf = (StringFormat)StringFormat.GenericTypographic.Clone())
                 {
@@ -155,7 +255,7 @@ namespace DshSelect
     }
 
     /// <summary>
-    /// Shared 图3 discrete capsule pill reasoning slider geometry, hit-testing, and GDI+ renderer.
+    /// Shared reasoning slider geometry, hit-testing, and GDI+ renderer.
     /// Used identically by ModelQuickPanelForm and SettingsWindowForm (Tab 0 & Tab 1).
     /// </summary>
     internal static class ReasoningSliderPainter
@@ -309,227 +409,55 @@ namespace DshSelect
             int hoverIdx,
             bool dragging,
             float animThumbX,
-            string modelSubtitle,
             ThemePalette palette,
             float scale,
             float pressAmount = 0f)
         {
             int count = stops != null ? stops.Count : 0;
-            int topLineH = NativeMethods.Scale(17, scale);
-            int subLineH = Math.Max(NativeMethods.Scale(13, scale), readoutRect.Height - topLineH);
-            // Full-width optically centered tier header (no top-left lightning icon)
-            var topLineRect = new RectangleF(readoutRect.X, readoutRect.Y, readoutRect.Width, topLineH);
-            var subLineRect = new RectangleF(readoutRect.X, readoutRect.Y + topLineH, readoutRect.Width, subLineH);
-
-            using (var tierFont = new Font(NativeMethods.UiFontName, 9.5f, FontStyle.Bold, GraphicsUnit.Point))
-            using (var subFont = new Font(NativeMethods.UiFontName, 7.8f, FontStyle.Regular, GraphicsUnit.Point))
+            bool locked = count <= 1;
+            activeIdx = Math.Max(0, Math.Min(count - 1, activeIdx));
+            string tier = count == 0 ? "不支持调节" : (locked ? "固定 · " : "") + stops[activeIdx].Label;
+            using (var label = new Font(NativeMethods.UiFontName, 13 * scale, FontStyle.Regular, GraphicsUnit.Pixel))
+            using (var value = new Font(NativeMethods.UiFontName, 12 * scale, FontStyle.Bold, GraphicsUnit.Pixel))
+            using (var ink = new SolidBrush(palette.TextPrimary))
+            using (var sf = new StringFormat { LineAlignment = StringAlignment.Center })
             {
-                if (count == 0)
-                {
-                    DrawCenteredText(g, "不支持调节", tierFont, palette.TextMuted, topLineRect, scale);
-                    string emptySub = string.IsNullOrEmpty(modelSubtitle)
-                        ? "当前模型直接输出"
-                        : (modelSubtitle + " · 当前模型直接输出");
-                    DrawCenteredText(g, emptySub, subFont, palette.TextMuted, subLineRect, scale);
-                    return;
-                }
+                g.DrawString("思考强度", label, ink, readoutRect, sf);
+                float width = Math.Min(readoutRect.Width / 2f, g.MeasureString(tier, value).Width + 18 * scale);
+                var tag = new RectangleF(readoutRect.Right - width, readoutRect.Y + readoutRect.Height / 2f - 12 * scale, width, 24 * scale);
+                PixelIcons.Box(g, tag, 7 * scale, locked ? palette.HoverBg : palette.AccentSoft, Color.Empty);
+                DrawCenteredText(g, tier, value, locked ? palette.TextSecondary : palette.AccentBlue, tag, scale);
+            }
+            if (trackRect.IsEmpty || count == 0) return;
 
-                if (count == 1)
-                {
-                    var only = stops[0];
-                    bool isOff = EffortLabels.IsOffLike(only.Id);
-                    DrawCenteredText(g, only.Label, tierFont, palette.TextMuted, topLineRect, scale);
-                    string lockedSub = (string.IsNullOrEmpty(modelSubtitle) ? "当前模型" : modelSubtitle) + " · 固定单一档位（不可切换）";
-                    DrawCenteredText(g, lockedSub, subFont, palette.TextMuted, subLineRect, scale);
-
-                    if (!trackRect.IsEmpty)
-                    {
-                        float rad = trackRect.Height / 2f;
-                        float lockedCy = trackRect.Y + rad;
-                        float minX = trackRect.X + rad;
-                        float maxX = trackRect.Right - rad;
-                        float lockedX = isOff ? minX : maxX;
-
-                        using (var tp = PixelIcons.CreateRoundedRect(trackRect, rad))
-                        using (var tb = new SolidBrush(isOff ? palette.SliderTrackBg : ThemePalette.Blend(palette.SliderTrackBg, palette.TextMuted, 0.28f)))
-                        using (var tpen = new Pen(Color.FromArgb(palette.Dark ? 42 : 34, palette.TextMuted), 1f))
-                        {
-                            g.FillPath(tb, tp);
-                            g.DrawPath(tpen, tp);
-                        }
-
-                        float cDotD = 4.0f * scale;
-                        float cDotR = cDotD / 2f;
-                        float centerX = trackRect.X + trackRect.Width / 2f;
-                        if (Math.Abs(centerX - lockedX) > rad * 0.7f)
-                        {
-                            using (var cdb = new SolidBrush(Color.FromArgb(palette.Dark ? 85 : 70, palette.TextMuted)))
-                            {
-                                g.FillEllipse(cdb, centerX - cDotR, lockedCy - cDotR, cDotD, cDotD);
-                            }
-                        }
-
-                        float borderW = Math.Max(1.3f, 1.5f * scale);
-                        float inset = borderW * 0.5f;
-                        var thumbRect = new RectangleF(lockedX - rad + inset, trackRect.Y + inset, trackRect.Height - inset * 2f, trackRect.Height - inset * 2f);
-                        var shRect = new RectangleF(thumbRect.X, thumbRect.Y + 1.0f * scale, thumbRect.Width, thumbRect.Height);
-                        using (var sb = new SolidBrush(Color.FromArgb(palette.Dark ? 48 : 20, 0, 0, 0)))
-                        {
-                            g.FillEllipse(sb, shRect);
-                        }
-                        using (var kb = new SolidBrush(palette.SliderThumbBg))
-                        using (var kp = new Pen(palette.SliderThumbBorder, borderW))
-                        {
-                            g.FillEllipse(kb, thumbRect);
-                            g.DrawEllipse(kp, thumbRect);
-                        }
-                    }
-                    return;
-                }
-
-                if (activeIdx < 0) activeIdx = 0;
-                if (activeIdx >= count) activeIdx = count - 1;
-
-                // Clean centered blue active tier + centered model subtitle
-                DrawCenteredText(g, stops[activeIdx].Label, tierFont, palette.AccentBlue, topLineRect, scale);
-                if (!string.IsNullOrEmpty(modelSubtitle))
-                {
-                    DrawCenteredText(g, modelSubtitle, subFont, palette.TextSecondary, subLineRect, scale);
-                }
-
-                if (trackRect.IsEmpty) return;
-
-                float trackRad = trackRect.Height / 2f;
-                float trackCy = trackRect.Y + trackRad;
-                float leftStopX = trackRect.X + trackRad;
-                float rightStopX = trackRect.Right - trackRad;
-                float targetX = GetStopX(trackRect, count, activeIdx);
-                float clampedAnim = animThumbX;
-                if (clampedAnim >= leftStopX - 6f * scale && clampedAnim <= rightStopX + 6f * scale)
-                {
-                    if (clampedAnim < leftStopX) clampedAnim = leftStopX;
-                    if (clampedAnim > rightStopX) clampedAnim = rightStopX;
-                }
-                else
-                {
-                    clampedAnim = targetX;
-                }
-                float thumbX = clampedAnim;
-
-                float pAmt = pressAmount;
-                if (dragging && pAmt < 1f) pAmt = 1f;
-                if (pAmt < 0f) pAmt = 0f;
-                if (pAmt > 1f) pAmt = 1f;
-
-                // 1. Thick capsule pill unfilled background
-                using (var trackPath = PixelIcons.CreateRoundedRect(trackRect, trackRad))
-                {
-                    using (var tb = new SolidBrush(palette.SliderTrackBg))
-                    {
-                        g.FillPath(tb, trackPath);
-                    }
-
-                    // 2. Left blue fill (strictly SKIP when thumb rests at leftmost stop to prevent left-edge bleed)
-                    if (thumbX > leftStopX + 0.35f)
-                    {
-                        float fillRight = Math.Min(trackRect.Right, thumbX + trackRad);
-                        float fillW = Math.Max(0f, fillRight - trackRect.X);
-                        if (fillW > 0.5f)
-                        {
-                            var clipState = g.Save();
-                            g.SetClip(trackPath);
-                            try
-                            {
-                                var fillRect = new RectangleF(trackRect.X, trackRect.Y, fillW, trackRect.Height);
-                                using (var fillPath = PixelIcons.CreateRoundedRect(fillRect, trackRad))
-                                using (var fb = new SolidBrush(palette.AccentTrackFill))
-                                {
-                                    g.FillPath(fb, fillPath);
-                                }
-                            }
-                            finally
-                            {
-                                g.Restore(clipState);
-                            }
-                        }
-                    }
-                }
-
-                // 3. Embedded discrete stop dots with silky proximity fade as the sliding thumb glides past
-                float dotD = 4.5f * scale;
-                float dotR = dotD / 2f;
-                float fadeInner = trackRad * 0.58f;
-                float fadeOuter = trackRad * 1.12f;
-                for (int i = 0; i < count; i++)
-                {
-                    float sx = GetStopX(trackRect, count, i);
-                    float dist = Math.Abs(sx - thumbX);
-                    if (dist <= fadeInner) continue;
-
-                    float alphaFactor = dist >= fadeOuter ? 1f : (dist - fadeInner) / Math.Max(0.1f, fadeOuter - fadeInner);
-                    bool insideFill = sx < thumbX;
-                    Color baseDotCol = insideFill ? palette.SliderDotFilled : palette.SliderDotUnfilled;
-                    int dotAlpha = Math.Max(0, Math.Min(255, (int)Math.Round(baseDotCol.A * alphaFactor)));
-                    Color dotCol = Color.FromArgb(dotAlpha, baseDotCol.R, baseDotCol.G, baseDotCol.B);
-
-                    if (!dragging && hoverIdx == i && alphaFactor > 0.4f)
-                    {
-                        float hr = 4.5f * scale;
-                        int ha = (int)Math.Round((palette.Dark ? 58 : 42) * alphaFactor);
-                        using (var hdb = new SolidBrush(Color.FromArgb(ha, palette.AccentBlue)))
-                        {
-                            g.FillEllipse(hdb, sx - hr, trackCy - hr, hr * 2f, hr * 2f);
-                        }
-                    }
-                    float curR = (!dragging && hoverIdx == i) ? dotR * 1.18f : dotR;
-                    using (var db = new SolidBrush(dotCol))
-                    {
-                        g.FillEllipse(db, sx - curR, trackCy - curR, curR * 2f, curR * 2f);
-                    }
-                }
-
-                // 4. Smooth hover / drag halo ring around thumb
-                if (pAmt > 0.02f || hoverIdx >= 0)
-                {
-                    float baseHalo = (hoverIdx >= 0 ? 1.8f : 0f) * scale;
-                    float haloExpand = Math.Max(baseHalo, pAmt * 3.4f * scale);
-                    int haloAlpha = Math.Max(
-                        hoverIdx >= 0 ? (palette.Dark ? 34 : 22) : 0,
-                        (int)Math.Round((palette.Dark ? 48 : 34) * pAmt)
-                    );
-                    float haloR = trackRad + haloExpand;
-                    using (var hb = new SolidBrush(Color.FromArgb(haloAlpha, palette.AccentBlue)))
-                    {
-                        g.FillEllipse(hb, thumbX - haloR, trackCy - haloR, haloR * 2f, haloR * 2f);
-                    }
-                }
-
-                // 5. Large white circular thumb with smooth press scale + elevated 2-layer drop shadow + crisp border
-                float strokeW = Math.Max(1.3f, 1.5f * scale);
-                float strokeInset = strokeW * 0.5f;
-                float extraR = ((hoverIdx >= 0 && pAmt < 0.4f) ? 0.45f : 0f) * scale + pAmt * 1.15f * scale;
-                float knobR = trackRad - strokeInset + extraR;
-                var knobRect = new RectangleF(
-                    thumbX - knobR,
-                    trackCy - knobR,
-                    knobR * 2f,
-                    knobR * 2f
-                );
-                float shLift = (1.5f + pAmt * 0.9f) * scale;
-                var shOuter = new RectangleF(knobRect.X - (0.3f + pAmt * 0.35f) * scale, knobRect.Y + shLift, knobRect.Width + (0.6f + pAmt * 0.7f) * scale, knobRect.Height + 0.6f * scale);
-                var shInner = new RectangleF(knobRect.X, knobRect.Y + (0.8f + pAmt * 0.4f) * scale, knobRect.Width, knobRect.Height);
-                using (var sb1 = new SolidBrush(Color.FromArgb(palette.Dark ? (int)(45 + 18 * pAmt) : (int)(14 + 10 * pAmt), 0, 0, 0)))
-                using (var sb2 = new SolidBrush(Color.FromArgb(palette.Dark ? (int)(65 + 20 * pAmt) : (int)(24 + 10 * pAmt), 0, 0, 0)))
-                {
-                    g.FillEllipse(sb1, shOuter);
-                    g.FillEllipse(sb2, shInner);
-                }
-                using (var kb = new SolidBrush(palette.SliderThumbBg))
-                using (var kp = new Pen(palette.SliderThumbBorder, strokeW))
-                {
-                    g.FillEllipse(kb, knobRect);
-                    g.DrawEllipse(kp, knobRect);
-                }
+            // Preserve the full drag target even though the visible rail is slim.
+            float y = trackRect.Y + trackRect.Height / 2f;
+            float x0 = trackRect.Left + trackRect.Height / 2f, x1 = trackRect.Right - trackRect.Height / 2f;
+            float x = locked ? (EffortLabels.IsOffLike(stops[0].Id) ? x0 : x1)
+                : animThumbX >= 0 ? Math.Max(x0, Math.Min(x1, animThumbX)) : GetStopX(trackRect, count, activeIdx);
+            Color accent = locked ? palette.SliderDotUnfilled : palette.AccentTrackFill;
+            using (var rail = new Pen(palette.SliderTrackBg, 4 * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            {
+                g.DrawLine(rail, x0, y, x1, y);
+                rail.Color = accent;
+                if (x > x0) g.DrawLine(rail, x0, y, x, y);
+            }
+            for (int i = 0; i < count && !locked; ++i)
+            {
+                float at = GetStopX(trackRect, count, i);
+                float size = (i == hoverIdx ? 4.5f : 3f) * scale;
+                using (var brush = new SolidBrush(at <= x || i == hoverIdx ? accent : palette.SliderDotUnfilled))
+                    g.FillEllipse(brush, at - size, y - size, size * 2, size * 2);
+            }
+            float r = (7f + (dragging ? 1f : pressAmount)) * scale;
+            var knob = new RectangleF(x - r, y - r, r * 2, r * 2);
+            using (var shadow = new SolidBrush(Color.FromArgb(32, accent)))
+            using (var fill = new SolidBrush(palette.Surface))
+            using (var outline = new Pen(accent, 2.6f * scale))
+            {
+                g.FillEllipse(shadow, RectangleF.Inflate(knob, 3 * scale, 3 * scale));
+                g.FillEllipse(fill, knob);
+                g.DrawEllipse(outline, knob);
             }
         }
     }

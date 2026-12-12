@@ -1297,6 +1297,20 @@ assert.equal(latestConfigPush.actionConfigs.optimize.templateId, "custom");
   assert.equal(updatedSliders[0].props["aria-valuenow"], 1);
   assert.equal(findAll(updatedSliders[0], (n) => n.props?.className?.includes("dsel-effort-fill")).length, 1, "idx>0 must render left fill");
 
+  const tabs = () => findAll(rootTree, n => n.props?.role === "tab");
+  const visiblePages = () => findAll(rootTree, n => n.props?.role === "tabpanel" && !n.props.hidden);
+  assert.deepEqual(tabs().map(textOf), ["基础设置", "AI 功能", "规则与排除"]);
+  assert.equal(visiblePages().length, 1);
+  assert.equal(visiblePages()[0].props.id, tabs()[0].props["aria-controls"]);
+  for (const toggle of findAll(rootTree, n => n.props?.role === "switch")) {
+    assert.ok(toggle.props["aria-label"], "Each switch has an accessible name");
+  }
+  let activeTab = -1;
+  tabs()[0].props.onKeyDown({ key: "ArrowRight", preventDefault() {},
+    currentTarget: { parentElement: { children: tabs().map((_, i) => ({ focus: () => { activeTab = i; } })) } } });
+  assert.equal(activeTab, 1);
+  assert.equal(tabs()[1].props["aria-selected"], "true");
+  assert.equal(visiblePages()[0].props.id, tabs()[1].props["aria-controls"]);
   // Expand "translate" action -> verify grouped <select> dropdown (replaces pill buttons), select "tech" -> persists templateId & prompt
   const configButtons = findAll(rootTree, (n) => n.type === "button" && textOf(n) === "自定义");
   assert.equal(configButtons.length, 3);
@@ -1320,6 +1334,13 @@ assert.equal(latestConfigPush.actionConfigs.optimize.templateId, "custom");
   assert.ok(addEditor, "Inline add-template editor must render");
   findAll(addEditor, (n) => n.type === "input")[0].props.onChange({ target: { value: "双语种草" } });
   findAll(rootTree, (n) => n.type === "textarea")[0].props.onChange({ target: { value: "译为自然流畅的双语种草文案。" } });
+  const postedBeforeSwitch = postedSettings.length;
+  tabs()[2].props.onClick();
+  assert.equal(visiblePages()[0].props.id, tabs()[2].props["aria-controls"]);
+  tabs()[1].props.onClick();
+  assert.equal(findAll(visiblePages()[0], n => n.type === "textarea")[0].props.value, "译为自然流畅的双语种草文案。");
+  assert.equal(findAll(visiblePages()[0], n => n.props?.["aria-label"] === "模板名称")[0].props.value, "双语种草");
+  assert.equal(postedSettings.length, postedBeforeSwitch, "Tab changes must not submit a draft");
   findAll(rootTree, (n) => n.type === "button" && textOf(n) === "保存模板")[0].props.onClick();
   await new Promise((r) => setTimeout(r, 25));
   assert.equal(apiSettings.actions.translate.customTemplates.length, 1);
@@ -1437,7 +1458,10 @@ assert.equal(latestConfigPush.actionConfigs.optimize.templateId, "custom");
   for (const fn of windowListeners.focus || []) fn();
   await new Promise((r) => setTimeout(r, 30));
   const lockedSlider = findAll(rootTree, (n) => n.props?.className?.includes("dsel-effort-slider"))[0];
-  assert.ok(textOf(lockedSlider).includes("固定单一档位（不可切换）"));
+  assert.match(textOf(lockedSlider), /固定 · .+/);
+  const lockedTrack = findAll(lockedSlider, n => n.props?.role === "slider")[0];
+  assert.equal(lockedTrack.props["aria-disabled"], "true");
+  assert.equal(lockedTrack.props.tabIndex, -1);
 
   // Direct-output model (0 efforts) renders non-adjustable notice
   apiSettings = sanitizeSettings({ provider: "deepseek-official", model: "direct-model" }, apiSettings);

@@ -9,7 +9,7 @@ using System.Windows.Forms;
 namespace DshSelect
 {
     /// <summary>
-    /// True capsule-shaped, icon-only floating selection toolbar with dsh-lite black pixel-art icons
+    /// Compact selection toolbar with a pixel logo and DPI-scaled action icons
     /// and a right-side ">" chevron that opens ModelQuickPanelForm.
     /// Rendered via per-pixel alpha UpdateLayeredWindow for silky semicircular ends and soft drop shadow.
     /// </summary>
@@ -157,15 +157,15 @@ namespace DshSelect
             _scale = NativeMethods.GetDpiScale(IsHandleCreated ? Handle : IntPtr.Zero);
             _shadowPad = NativeMethods.Scale(10, _scale);
 
-            int pillH = NativeMethods.Scale(36, _scale);
+            int pillH = NativeMethods.Scale(42, _scale);
             int padLeft = NativeMethods.Scale(11, _scale);
             int padRight = NativeMethods.Scale(5, _scale);
             int whaleW = NativeMethods.Scale(20, _scale);
             int divGap = NativeMethods.Scale(11, _scale);
-            int btnW = NativeMethods.Scale(28, _scale);
-            int btnH = NativeMethods.Scale(28, _scale);
+            int btnW = NativeMethods.Scale(32, _scale);
+            int btnH = NativeMethods.Scale(32, _scale);
             int btnGap = NativeMethods.Scale(5, _scale);
-            int expandW = NativeMethods.Scale(28, _scale);
+            int expandW = NativeMethods.Scale(32, _scale);
 
             _actionRects.Clear();
             int curX = _shadowPad + padLeft + whaleW + divGap;
@@ -198,6 +198,12 @@ namespace DshSelect
                 }
             }
             return new Rectangle(Left + _pillRect.X, Top + _pillRect.Y, _pillRect.Width, _pillRect.Height);
+        }
+
+        internal void PreparePreview()
+        {
+            if (!IsHandleCreated) CreateHandle();
+            RecalculateLayout();
         }
 
         public void ShowForSelection(string text, Point cursorScreenPt, bool preferAbove, bool truncated = false)
@@ -415,7 +421,7 @@ namespace DshSelect
                     g.DrawPath(borderPen, pillPath);
                 }
 
-                // Left: exact 1:1 dsh-lite black pixel whale (20x20 grid)
+                // Keep the plugin mark distinct from the clickable actions.
                 int whaleSize = NativeMethods.Scale(20, _scale);
                 var whaleRect = new Rectangle(
                     _pillRect.X + NativeMethods.Scale(10, _scale),
@@ -423,7 +429,7 @@ namespace DshSelect
                     whaleSize,
                     whaleSize
                 );
-                PixelIcons.DrawWhale(g, whaleRect, _palette.PixelInk, _palette.PixelMid);
+                PixelIcons.DrawWhale(g, whaleRect, _palette.AccentBlue, _palette.AccentTrackFill);
 
                 // Subtle vertical hairline divider after whale
                 int div1X = whaleRect.Right + NativeMethods.Scale(6, _scale);
@@ -433,8 +439,8 @@ namespace DshSelect
                     g.DrawLine(sepPen, div1X, _pillRect.Y + divPad, div1X, _pillRect.Bottom - divPad);
                 }
 
-                // Pure pixel-art icon action buttons (no text labels!)
-                int iconSz = NativeMethods.Scale(16, _scale);
+                // Custom icons keep the same hit area as built-in actions.
+                int iconSz = NativeMethods.Scale(20, _scale);
                 for (int i = 0; i < _actionRects.Count && i < _config.Actions.Count; i++)
                 {
                     var r = _actionRects[i];
@@ -442,7 +448,7 @@ namespace DshSelect
                     if (hovered)
                     {
                         using (var hp = PixelIcons.CreateRoundedRect(r, r.Height / 2f))
-                        using (var hb = new SolidBrush(_palette.HoverBg))
+                        using (var hb = new SolidBrush(_palette.AccentSoft))
                         {
                             g.FillPath(hb, hp);
                         }
@@ -450,7 +456,7 @@ namespace DshSelect
 
                     var ir = new Rectangle(r.X + (r.Width - iconSz) / 2, r.Y + (r.Height - iconSz) / 2, iconSz, iconSz);
                     var item = _config.Actions[i];
-                    Color ink = hovered ? _palette.PixelInk : _palette.PixelMid;
+                    Color ink = hovered ? _palette.AccentBlue : _palette.TextSecondary;
                     if (!string.IsNullOrEmpty(item.Icon))
                     {
                         using (var brush = new SolidBrush(ink))
@@ -468,7 +474,7 @@ namespace DshSelect
                     g.DrawLine(sepPen, div2X, _pillRect.Y + divPad, div2X, _pillRect.Bottom - divPad);
                 }
 
-                // Right ">" (or downward "v" when expanded) pixel chevron
+                // Right ">" (or downward "v" when expanded) chevron
                 bool expHover = (_hoverSlot == 100);
                 if (_drawerOpen || expHover)
                 {
@@ -478,7 +484,7 @@ namespace DshSelect
                         g.FillPath(hb, hp);
                     }
                 }
-                int chevSz = NativeMethods.Scale(16, _scale);
+                int chevSz = NativeMethods.Scale(17, _scale);
                 var chevRect = new Rectangle(
                     _expandRect.X + (_expandRect.Width - chevSz) / 2,
                     _expandRect.Y + (_expandRect.Height - chevSz) / 2,

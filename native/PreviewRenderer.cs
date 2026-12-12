@@ -72,7 +72,7 @@ namespace DshSelect
                 // 1. Capsule toolbar (collapsed ">" and expanded downward "v")
                 using (var tb = new SelectionToolbarForm(cfg, sampleCatalog, (a, b, c, d, e) => { }, () => { }, (a, b, c) => { }, () => { }, o => { }))
                 {
-                    tb.ShowForSelection("sample", new Point(-5000, -5000), false);
+                    tb.PreparePreview();
                     using (var raw = tb.RenderCapsuleBitmap())
                     using (var canvas = new Bitmap(raw.Width + 24, raw.Height + 24, PixelFormat.Format32bppArgb))
                     using (var g = Graphics.FromImage(canvas))
@@ -124,12 +124,12 @@ namespace DshSelect
                     }
                 }
 
-                // 3. Native lightweight SettingsWindowForm (exercises ShowAndFocus + SyncFromHost to catch R1/R2 regressions)
+                // 3. Render settings off screen without calling the foreground activation path.
                 using (var sw = new SettingsWindowForm(cfg, sampleCatalog, p => { }, () => { }, a => { }, () => { }))
                 {
+                    sw.StartPosition = FormStartPosition.Manual;
                     sw.Location = new Point(-4200, -4200);
-                    sw.ShowAndFocus();
-                    sw.Location = new Point(-4200, -4200);
+                    sw.Show();
                     sw.SyncFromHost(cfg, sampleCatalog);
                     Application.DoEvents();
                     using (var bmp = new Bitmap(sw.Width, sw.Height, PixelFormat.Format32bppRgb))
@@ -262,37 +262,106 @@ namespace DshSelect
                 }
 
                 // 4. Result window (real PrintWindow capture including RICHEDIT50W & pixel footer)
-                using (var win = new ResultWindowForm(cfg, dark ? "translate" : "optimize", "sample", "p1", null, new Point(-4800, -4800), w => { }, w => { }))
+                using (var win = new ResultWindowForm(cfg, dark ? "translate" : "optimize",
+                    dark ? "Streaming translation" : "把这份项目说明整理一下，保留目标、约束、数值和文件路径。不要自行补充未知条件。", "p1", null, new Point(-4800, -4800), w => { }, w => { }))
                 {
                     string sampleText = dark
                         ? "## 流式翻译\n模型逐段返回译文，结果窗会随之更新。\n- 点击复制可保留当前正文\n- 点击图钉可固定结果，对照原文阅读\n- 关闭窗口会取消仍在生成的请求"
                         : "请审阅这份项目说明，归纳目标与现有约束，保留所有数值和文件路径。遇到未确认的事项，请单独列出，不自行补充实现条件。";
-                    win.Show();
+                    win.StartPosition = FormStartPosition.Manual;
                     win.Location = new Point(-4800, -4800);
+                    win.Show();
                     win.SetPreviewState(sampleText, dark);
                     win.Invalidate(true);
                     win.Update();
                     Application.DoEvents();
                     Thread.Sleep(50);
                     Application.DoEvents();
-                    using (var bmp = new Bitmap(win.Width, win.Height, PixelFormat.Format32bppRgb))
-                    using (var g = Graphics.FromImage(bmp))
-                    {
-                        IntPtr hdc = g.GetHdc();
-                        try
-                        {
-                            NativeMethods.PrintWindow(win.Handle, hdc, NativeMethods.PW_RENDERFULLCONTENT);
-                            NativeMethods.PrintWindow(win.Handle, hdc, NativeMethods.PW_RENDERFULLCONTENT);
-                        }
-                        finally
-                        {
-                            g.ReleaseHdc(hdc);
-                        }
-                        bmp.Save(Path.Combine(outDir, "result_" + mode + ".png"), ImageFormat.Png);
-                    }
+                    Capture(win, outDir, "result_" + mode);
+                    win.RenderSecondaryViews(outDir, mode, sampleCatalog);
                     win.CloseAndWipe();
                 }
             }
+        }
+        private static void PrintNative(Control control, Bitmap bmp)
+        {
+            using (var g = Graphics.FromImage(bmp))
+            {
+                IntPtr hdc = g.GetHdc();
+                try
+                {
+                    NativeMethods.PrintWindow(control.Handle, hdc, NativeMethods.PW_RENDERFULLCONTENT);
+                    NativeMethods.PrintWindow(control.Handle, hdc, NativeMethods.PW_RENDERFULLCONTENT);
+                }
+                finally { g.ReleaseHdc(hdc); }
+            }
+        }
+
+        internal static void Capture(Control control, string directory, string name)
+        {
+            using (var bmp = new Bitmap(control.Width, control.Height, PixelFormat.Format32bppRgb))
+            {
+                if (control is ResultWindowForm) PrintNative(control, bmp);
+                else
+                {
+                    control.DrawToBitmap(bmp, control.ClientRectangle);
+                    // RichEdit does not implement WM_PRINT for DrawToBitmap.
+                    foreach (var rich in control.Controls.Find("transcript", true))
+                    using (var text = new Bitmap(rich.Width, rich.Height, PixelFormat.Format32bppRgb))
+                    using (var graphics = Graphics.FromImage(bmp))
+                    {
+                        PrintNative(rich, text);
+                        graphics.DrawImageUnscaled(text, control.PointToClient(rich.PointToScreen(Point.Empty)));
+                    }
+                }
+                bmp.Save(Path.Combine(directory, name + ".png"), ImageFormat.Png);
+            }
+        }
+    }
+
+    internal sealed partial class ResultWindowForm
+    {
+        private Action<Form> _captureDialog;
+        private Action<ContextMenuStrip> _captureMenu;
+
+        // Exercise the real controls offline. No workspace or model requests leave this fixture.
+        internal void RenderSecondaryViews(string directory, string theme, ModelCatalogCache catalog)
+        {
+            Connect(data => { }, catalog, null, "example.exe");
+            string name = "";
+            _captureDialog = window => {
+                window.StartPosition = FormStartPosition.Manual;
+                window.Location = new Point(-4800, -4800);
+                window.Shown += (s, e) => {
+                    window.Update();
+                    PreviewRenderer.Capture(window, directory, name + "_" + theme);
+                    window.DialogResult = DialogResult.Cancel;
+                };
+            };
+            _captureMenu = menu => {
+                menu.Size = menu.GetPreferredSize(Size.Empty);
+                using (var image = new Bitmap(menu.Width, menu.Height))
+                {
+                    menu.DrawToBitmap(image, menu.ClientRectangle);
+                    image.Save(Path.Combine(directory, name + "_" + theme + ".png"), ImageFormat.Png);
+                }
+            };
+            name = "options"; ShowOptions();
+            name = "context"; EditContext();
+            name = "save"; RequestSave();
+            ChooseWorkspace(new Dictionary<string, object> { { "workspaces", new object[] {
+                new Dictionary<string, object> { { "id", "demo" }, { "title", "示例项目" }, { "path", @"D:\Projects\Example" } }
+            } } });
+            name = "history"; ShowTranscript(true);
+            name = "compare"; ShowTranscript(false);
+            if (_actionId == "optimize") { name = "protect"; ProtectPhrases(); }
+            Connect(data => { }, catalog, new SelectionOrigin(), "example.exe");
+            Width = MinimumSize.Width;
+            Update();
+            PreviewRenderer.Capture(this, directory, "compact_" + theme);
+            name = "replace"; ReplaceOriginal();
+            _captureMenu = null;
+            _captureDialog = null;
         }
     }
 }
