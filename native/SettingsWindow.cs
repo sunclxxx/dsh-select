@@ -2677,7 +2677,7 @@ namespace DshSelect
                     }
                     int lineH = NativeMethods.Scale(18, _scale);
                     int startLy = pRect.Y + (pRect.Height - lineH * 3) / 2;
-                    DrawCentered(g, "点击操作后发送至所选模型 · 插件不保存正文", valueFont, _palette.TextSecondary,
+                    DrawCentered(g, "追问仅在窗口保留 · 确认保存后写入 DSH", valueFont, _palette.TextSecondary,
                         new RectangleF(pRect.X + inPad, startLy, pRect.Width - inPad * 2, lineH), StringAlignment.Near);
                     DrawCentered(g, "划词与结果仅驻留窗口内存，关闭即清零；复制跳过 Win+V 历史", subFont, _palette.TextMuted,
                         new RectangleF(pRect.X + inPad, startLy + lineH, pRect.Width - inPad * 2, lineH), StringAlignment.Near);

@@ -415,7 +415,7 @@ namespace DshSelect
             }
         }
 
-        public static string Capture(HelperConfig config, bool isTerminal, bool isExplorer, IntPtr owner, uint sourcePid, Func<bool> stillCurrent, out bool truncated)
+        public static string Capture(HelperConfig config, bool isTerminal, bool isExplorer, IntPtr owner, uint sourcePid, Func<bool> stillCurrent, out bool truncated, bool noCopy = false)
         {
             truncated = false;
             var uia = TryReadViaUiAutomation(config.MaxChars + 1, sourcePid, stillCurrent);
@@ -428,7 +428,7 @@ namespace DshSelect
 
             if (isTerminal) return "";
             if (isExplorer && !uia.IsEditableControl) return "";
-            if (!config.ClipboardFallback || !uia.CanCopy) return "";
+            if (noCopy || !config.ClipboardFallback || !uia.CanCopy) return "";
 
             string clipText = ClipboardHelper.CaptureSelectionViaCopy(owner, sourcePid, config.MaxChars + 1, stillCurrent);
             return NormalizeCaptured(clipText, config, out truncated);
@@ -444,8 +444,8 @@ namespace DshSelect
                 if (char.IsHighSurrogate(raw[end - 1])) end--;
                 raw = raw.Substring(0, end);
             }
-            string normalized = raw.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
-            return normalized.Length < config.MinChars ? "" : normalized;
+            string normalized = raw.Replace("\r\n", "\n").Replace('\r', '\n');
+            return normalized.Trim().Length < config.MinChars ? "" : normalized;
         }
     }
 }

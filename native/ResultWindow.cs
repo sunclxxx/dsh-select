@@ -17,7 +17,7 @@ namespace DshSelect
     /// - Bottom-right: exact 3 black pixel-art buttons (Copy, Refresh, Pin)
     /// - Unpinned: clicking outside or Esc closes and immediately wipes memory
     /// </summary>
-    internal sealed class ResultWindowForm : Form
+    internal sealed partial class ResultWindowForm : Form
     {
         private readonly Action<ResultWindowForm> _onRefreshRequested;
         private readonly Action<ResultWindowForm> _onClosedAndWiped;
@@ -147,6 +147,7 @@ namespace DshSelect
 
             Controls.Add(_contentHost);
             Controls.Add(_footerPanel);
+            InitConversation();
 
             // Snappy 60fps animation timer (entrance + shimmer + near-realtime ink fade-in + height easing)
             _animTimer = new System.Windows.Forms.Timer { Interval = 16 };
@@ -317,6 +318,7 @@ namespace DshSelect
                 return;
             }
             // Ctrl+C copies selection or full result ephemerally (skipping Win+V / Cloud Clipboard)
+            if (_question.Focused) return;
             if (e.Control && e.KeyCode == Keys.C)
             {
                 e.Handled = true;
@@ -368,8 +370,8 @@ namespace DshSelect
         {
             Point center = new Point(Left + Math.Max(1, Width) / 2, Top + Math.Max(1, Height) / 2);
             var area = Screen.FromPoint(center).WorkingArea;
-            int minW = NativeMethods.Scale(260, _scale);
-            int minH = NativeMethods.Scale(106, _scale);
+            int minW = NativeMethods.Scale(398, _scale);
+            int minH = NativeMethods.Scale(142, _scale) + ComposerHeight;
             int maxW = Math.Max(NativeMethods.Scale(820, _scale), area.Width - 24);
             int maxH = Math.Max(NativeMethods.Scale(700, _scale), area.Height - 24);
             MinimumSize = new Size(minW, minH);
@@ -393,6 +395,7 @@ namespace DshSelect
             _footerPanel.BackColor = _palette.Surface;
             _footerPanel.Height = NativeMethods.Scale(37, _scale);
             _rtb.ApplyTheme(_palette);
+            StyleConversation();
 
             UpdateSizeLimitsForCurrentScreen();
 
@@ -414,8 +417,8 @@ namespace DshSelect
 
         private void PositionInitial(Point anchorScreenPt)
         {
-            int initW = NativeMethods.Scale(380, _scale);
-            int initH = NativeMethods.Scale(114, _scale);
+            int initW = NativeMethods.Scale(448, _scale);
+            int initH = NativeMethods.Scale(166, _scale);
             Size = new Size(initW, initH);
             _targetAutoHeight = initH;
 
@@ -445,7 +448,7 @@ namespace DshSelect
 
         public bool ContainsScreenPoint(Point pt)
         {
-            return !_wiped && Visible && IsHandleCreated && NativeMethods.WindowContainsScreenPoint(Handle, pt);
+            return !_wiped && (Interacting || (Visible && IsHandleCreated && NativeMethods.WindowContainsScreenPoint(Handle, pt)));
         }
 
         public bool IsPastCreationGrace()
@@ -468,6 +471,9 @@ namespace DshSelect
             _hasReasoningDelta = false;
             _allowAutoShrinkOnce = hadContentBefore && !_userResized;
             _isStreaming = true;
+            _stopped = false;
+            _status = "";
+            UpdateCommands();
             _isError = false;
             _errorMessage = null;
             RenderShimmerNow();
@@ -487,7 +493,7 @@ namespace DshSelect
 
         public void AppendDelta(string text)
         {
-            if (_wiped || string.IsNullOrEmpty(text)) return;
+            if (_wiped || !_isStreaming || string.IsNullOrEmpty(text)) return;
             bool isFirst = !_hasTextDelta;
             _hasTextDelta = true;
             _fullBuffer.Append(text);
@@ -506,6 +512,7 @@ namespace DshSelect
         {
             if (_wiped) return;
             _isStreaming = false;
+            UpdateCommands();
             if (!_hasTextDelta)
             {
                 RenderTextSnapshot("", 0, true);
@@ -530,7 +537,9 @@ namespace DshSelect
         {
             if (_wiped) return;
             _isStreaming = false;
+            if (_stopped) return;
             _isError = true;
+            UpdateCommands();
             _errorMessage = string.IsNullOrWhiteSpace(message) ? "生成失败，请检查 DSH 模型配置" : message.Trim();
             RenderErrorText();
             _footerPanel.Invalidate();
@@ -703,11 +712,11 @@ namespace DshSelect
                 int desiredContentH = _rtb.MeasureContentHeightPx(fallbackW, lineExtra);
                 if (desiredContentH <= 0) return;
 
-                int desiredTotalH = desiredContentH + Padding.Vertical + _contentHost.Padding.Vertical + _footerPanel.Height + NativeMethods.Scale(8, _scale);
+                int desiredTotalH = desiredContentH + Padding.Vertical + _contentHost.Padding.Vertical + _footerPanel.Height + _commandBar.Height + ComposerHeight + NativeMethods.Scale(8, _scale);
                 Point center = new Point(Left + Math.Max(1, Width) / 2, Top + Math.Max(1, Height) / 2);
                 var area = Screen.FromPoint(center).WorkingArea;
 
-                int minH = NativeMethods.Scale(110, _scale);
+                int minH = NativeMethods.Scale(146, _scale) + ComposerHeight;
                 int maxAutoH = Math.Min(NativeMethods.Scale(520, _scale), Math.Max(minH, (int)(area.Height * 0.68)));
                 int clampedH = Math.Max(minH, Math.Min(maxAutoH, desiredTotalH));
                 if (allowShrink || clampedH > _targetAutoHeight)
@@ -722,7 +731,7 @@ namespace DshSelect
         {
             Point center = new Point(Left + Math.Max(1, Width) / 2, Top + Math.Max(1, Height) / 2);
             var area = Screen.FromPoint(center).WorkingArea;
-            int minH = NativeMethods.Scale(110, _scale);
+            int minH = NativeMethods.Scale(142, _scale) + ComposerHeight;
             int nextY = Top;
             if (nextY + nextH > area.Bottom - 10)
             {
@@ -778,7 +787,7 @@ namespace DshSelect
 
         private void CopyFullResultEphemerally()
         {
-            string copyText = _hasTextDelta && _fullBuffer != null ? _fullBuffer.ToString().Trim() : "";
+            string copyText = _hasTextDelta && _fullBuffer != null ? _fullBuffer.ToString() : "";
             if (!string.IsNullOrEmpty(copyText))
             {
                 if (ClipboardHelper.SetEphemeralText(Handle, copyText))
@@ -800,7 +809,7 @@ namespace DshSelect
                 if (idx >= 0)
                 {
                     Rectangle r = idx == 0 ? _copyRect : (idx == 1 ? _refreshRect : _pinRect);
-                    string tip = idx == 0 ? (_copiedFeedback ? "已复制" : "复制") : (idx == 1 ? "刷新" : (_isPinned ? "取消固定" : "固定"));
+                    string tip = idx == 0 ? (_copiedFeedback ? "已复制" : "复制") : (idx == 1 ? "重新生成这一轮" : (_isPinned ? "取消固定" : "固定"));
                     Point anchor = _footerPanel.PointToScreen(new Point(r.X + r.Width / 2, r.Bottom + NativeMethods.Scale(4, _scale)));
                     _miniTip.ShowTip(tip, anchor, _palette);
                 }
@@ -834,7 +843,7 @@ namespace DshSelect
             }
             if (idx == 1)
             {
-                _onRefreshRequested(this);
+                if (!_saveBusy) Regenerate();
                 return;
             }
             if (idx == 2)
@@ -878,11 +887,11 @@ namespace DshSelect
                 mid = ThemePalette.Blend(_palette.Surface, _palette.PixelMid, t);
             }
             PixelIcons.DrawWhale(g, whaleRect, primary, mid);
-            if (SelectionTruncated)
+            if (SelectionTruncated || !string.IsNullOrEmpty(_status))
             {
                 int left = whaleRect.Right + NativeMethods.Scale(6, _scale);
                 var label = new Rectangle(left, 0, Math.Max(0, _copyRect.Left - left), _footerPanel.Height);
-                TextRenderer.DrawText(g, "仅处理选区开头", Font, label, _palette.TextMuted,
+                TextRenderer.DrawText(g, (SelectionTruncated ? "仅选区开头  " : "") + _status, _commandsFont, label, _palette.TextMuted,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
             }
 
@@ -947,8 +956,14 @@ namespace DshSelect
         // Helper for offline --render-preview visual audit
         public void SetPreviewState(string markdown, bool pinned)
         {
+            if (_isStreaming)
+            {
+                AppendDelta(markdown);
+                CompleteTurn(new Dictionary<string, object> { { "provider", "preview" }, { "model", "DSH" }, { "firstTextMs", 360 } });
+            }
             _isStreaming = false;
             _isPinned = pinned;
+            if (pinned) ShowComposer(true);
             _hasTextDelta = true;
             _fullBuffer.Length = 0;
             _fullBuffer.Append(markdown);
@@ -991,6 +1006,7 @@ namespace DshSelect
                 if (disposing)
                 {
                     _wiped = true;
+                    DisposeConversation();
                     try { _animTimer.Stop(); _animTimer.Dispose(); } catch { }
                     try { _copyFeedbackTimer.Stop(); _copyFeedbackTimer.Dispose(); } catch { }
                     try { _miniTip.HideTip(); _miniTip.Dispose(); } catch { }
@@ -1024,6 +1040,7 @@ namespace DshSelect
         {
             if (_wiped) return;
             _wiped = true;
+            DisposeConversation();
 
             try { _animTimer.Stop(); _animTimer.Dispose(); } catch { }
             try { _copyFeedbackTimer.Stop(); _copyFeedbackTimer.Dispose(); } catch { }

@@ -9,6 +9,7 @@ import { PassThrough } from "node:stream";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { apply } from "../lib/index.js";
+import { createSessionSaver, listWorkspaces } from "../lib/conversation.js";
 
 // Use the user's installed SDK with an in-memory adapter. No provider credentials or
 // network requests are involved. An explicit SDK location must resolve successfully.
@@ -92,9 +93,64 @@ test("three selection actions through installed Cordis and DSH LlmRuntime", {
     }
     assert.deepEqual(calls.map((c) => c.maxTokens), [512, 640, 768]);
     assert.equal(new Set(calls.map((c) => c.system)).size, 3);
+    send({ type: "run", action: "optimize", text: "整理会议纪要", requestId: "follow",
+      followup: "进一步精简", turns: [{ question: "整理会议纪要", answer: "fixture output", provider: "local-fixture", model: "fixture" }] });
+    await receive((m) => m.requestId === "follow" && m.type === "done");
+    assert.deepEqual(calls.at(-1).messages.map(m => m.role), ["user", "assistant", "user"]);
+    assert.equal(calls.at(-1).messages[2].content[0].text, "进一步精简");
+    assert.equal(calls.at(-1).sessionId, undefined);
   } finally {
     await plugin.dispose();
     releaseAdapter();
     pipe.stdout.end();
   }
+});
+
+test("opt-in save creates a reopenable DSH v4 session in the selected real workspace", {
+  skip: pkg ? false : "No local DSH SDK found", timeout: 18000
+}, async (t) => {
+  const requireDsh = createRequire(pkg);
+  const sdk = (name) => import(pathToFileURL(requireDsh.resolve("@deepseek-ai/" + name)));
+  const { Context } = await sdk("cordis");
+  const ctx = new Context();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-select-history-"));
+  const fibers = [];
+  t.after(async () => {
+    try { for (const f of fibers.reverse()) await f.dispose(); }
+    finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 4 }); }
+  });
+  for (const [id, config] of [
+    ["dsh-storage"], ["dsh-storage-json", { root: path.join(dir, "storage") }],
+    ["dsh-storage-domain", { backend: "json" }],
+    ["dsh-session-persistence-jsonl", { root: path.join(dir, "sessions") }], ["dsh-workspace"]
+  ]) {
+    const mod = await sdk(id);
+    const fiber = ctx.plugin(mod.default || mod, config);
+    fibers.push(fiber);
+    await fiber;
+  }
+  const workspace = await ctx.workspaceRegistry.create(dir, "测试工作区");
+  assert.equal(listWorkspaces(ctx)[0].id, workspace.id);
+  assert.equal((await ctx.sessionPersistence.list()).length, 0);
+  const save = createSessionSaver();
+  const request = { saveId: "b".repeat(32), workspaceId: workspace.id, title: "划词 · 中文标题",
+    turns: ["说明含义", "举例说明"].map(question => ({
+      question, answer: "测试解答", provider: "fixture", model: "text", reasoning: "private"
+    })) };
+  const id = await save(ctx, request);
+  assert.equal(await save(ctx, request), id);
+  assert.deepEqual([...workspace.sessionIds], [id]);
+  assert.equal((await ctx.sessionPersistence.list()).length, 1);
+  const reader = await ctx.sessionPersistence.open(id, "read");
+  try {
+    const { events } = await reader.read();
+    const { Session, SESSION_FORMAT_VERSION } = await sdk("dsh-session");
+    assert.equal(reader.header.version, SESSION_FORMAT_VERSION);
+    const session = Session.create(id, events, reader.header);
+    assert.ok(session);
+    assert.equal(events.filter(e => e.type === "turn/end").length, 2);
+    assert.equal(events.find(e => e.type === "session/title").data.title, request.title);
+    assert.equal(events.filter(e => e.type === "user/message")[1].data.content[0].text, "举例说明");
+    assert.equal(JSON.stringify(events).includes("private"), false);
+  } finally { await reader.close(); }
 });

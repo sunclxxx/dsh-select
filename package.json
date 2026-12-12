@@ -1,8 +1,8 @@
 {
   "name": "dsh-select",
   "displayName": "DSH Select",
-  "version": "1.1.0",
-  "description": "Translate, explain, and optimize selected text on Windows using models configured in DeepSeek Harness, with streaming results and no plugin conversation history.",
+  "version": "1.2.0",
+  "description": "Windows selection tools for DeepSeek Harness with prompt editing, follow-up questions and opt-in saving to DSH.",
   "author": "sunclxxx",
   "repository": {
     "type": "git",

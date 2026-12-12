@@ -9,6 +9,7 @@ namespace DshSelect
     {
         public string Id;
         public string Label;
+        public string Icon;
     }
 
     internal sealed class PromptTemplateEntry
@@ -240,7 +241,7 @@ namespace DshSelect
         }
     }
 
-    internal sealed class HelperConfig
+    internal sealed partial class HelperConfig
     {
         public bool Enabled = true;
         public string TriggerMode = "auto"; // auto | ctrl | alt
@@ -520,6 +521,7 @@ namespace DshSelect
         public void ApplyFromDictionary(Dictionary<string, object> dict)
         {
             if (dict == null) return;
+            ReadWorkflowSettings(dict);
             object v;
             if (dict.TryGetValue("enabled", out v) && v is bool) Enabled = (bool)v;
             if (dict.TryGetValue("triggerMode", out v) && v is string)
@@ -761,7 +763,7 @@ namespace DshSelect
                         string label = map.TryGetValue("label", out labelObj) ? (labelObj as string) : null;
                         if (!string.IsNullOrWhiteSpace(id) && !string.IsNullOrWhiteSpace(label))
                         {
-                            nextActions.Add(new ActionDescriptor { Id = id.Trim(), Label = label.Trim() });
+                            nextActions.Add(new ActionDescriptor { Id = id.Trim(), Label = label.Trim(), Icon = Field(map, "icon") });
                         }
                     }
                 }

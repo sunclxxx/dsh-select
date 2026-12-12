@@ -262,11 +262,11 @@ namespace DshSelect
                 }
 
                 // 4. Result window (real PrintWindow capture including RICHEDIT50W & pixel footer)
-                using (var win = new ResultWindowForm(cfg, "translate", "sample", "p1", null, new Point(-4800, -4800), w => { }, w => { }))
+                using (var win = new ResultWindowForm(cfg, dark ? "translate" : "optimize", "sample", "p1", null, new Point(-4800, -4800), w => { }, w => { }))
                 {
                     string sampleText = dark
                         ? "## 流式翻译\n模型逐段返回译文，结果窗会随之更新。\n- 点击复制可保留当前正文\n- 点击图钉可固定结果，对照原文阅读\n- 关闭窗口会取消仍在生成的请求"
-                        : "Open Settings → Text Selection Tool, and you can select any available model in DSH.";
+                        : "请审阅这份项目说明，归纳目标与现有约束，保留所有数值和文件路径。遇到未确认的事项，请单独列出，不自行补充实现条件。";
                     win.Show();
                     win.Location = new Point(-4800, -4800);
                     win.SetPreviewState(sampleText, dark);

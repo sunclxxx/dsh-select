@@ -40,6 +40,15 @@ namespace DshSelect
                 {
                     CheckTemplates();
                     CheckPartialResult();
+                    CheckFollowups();
+                    var defaults = new HelperConfig();
+                    Check(!defaults.HotkeysEnabled && defaults.Actions.Count == 3, "no default global shortcuts or extra actions");
+                    defaults.ApplyFromDictionary(new Dictionary<string, object> {
+                        { "appRules", new object[] { new Dictionary<string, object> {
+                            { "exe", "code.exe" }, { "noCopy", true }, { "trigger", "keys" }
+                        } } }
+                    });
+                    Check(defaults.Rules["CODE.EXE"].NoCopy && defaults.Rules["code.exe"].Trigger == "keys", "application rules");
                     Check(DshSelectAppContext.DismissSelectionOnKey(NativeMethods.VK_ESCAPE, 0), "Escape cancels pending capture");
                     Check(DshSelectAppContext.DismissSelectionOnKey(NativeMethods.VK_C, 0), "physical copy cancels pending capture");
                     Check(!DshSelectAppContext.DismissSelectionOnKey(NativeMethods.VK_C, NativeMethods.LLKHF_INJECTED), "fallback can complete");
@@ -52,6 +61,7 @@ namespace DshSelect
                     var limit = new HelperConfig { MaxChars = 3 };
                     Check(SelectionCapturer.NormalizeCaptured("AB🌱more", limit, out truncated) == "AB" && truncated, "selection limit preserves emoji");
                     Check(SelectionCapturer.NormalizeCaptured("AB", limit, out truncated) == "AB" && !truncated, "complete selection");
+                    Check(SelectionCapturer.NormalizeCaptured("  x\r\n", new HelperConfig(), out truncated) == "  x\n", "indentation and trailing newline");
                     return 0;
                 }
                 // Window stations have independent clipboards. Never run these checks
@@ -116,16 +126,36 @@ namespace DshSelect
             using (var editor = new TextBox { Parent = window, Text = "ABC 选择文本 XYZ" })
             using (var password = new TextBox { Parent = window, UseSystemPasswordChar = true, Text = "fixture" })
             {
-                var handle = editor.Handle;
+                GC.KeepAlive(window.Handle);
+                GC.KeepAlive(editor.Handle);
                 editor.Select(4, 4);
                 var selection = ReadControl(editor, 16);
                 Check(selection != null && selection.SelectedText == "选择文本", "UI Automation reads just the selection");
                 Check(ReadControl(editor, 2).SelectedText == "选择", "bounded UI Automation read");
+                var origin = SelectionOrigin.ForEditor(window.Handle, editor.Handle);
+                Check(origin != null, "classic editor origin " + NativeMethods.GetWindowClassName(editor.Handle));
+                var verified = origin.VerifyAsync("选择文本", false);
+                while (!verified.IsCompleted) { Application.DoEvents(); Thread.Sleep(4); }
+                Check(verified.Result == "选择文本", "verified origin text");
+                var bad = origin.VerifyAsync("错误文本", false);
+                while (!bad.IsCompleted) { Application.DoEvents(); Thread.Sleep(4); }
+                Check(bad.Result == null, "different selection content rejected");
+                editor.Select(1, 2);
+                Check(!origin.ReplaceVerified("new") && editor.Text == "ABC 选择文本 XYZ", "reject changed selection");
+                editor.Select(4, 4);
+                Check(origin.ReplaceVerified("替换") && editor.Text == "ABC 替换 XYZ", "replace only selected range");
+                Check(!origin.ReplaceVerified("again"), "single-use origin");
+                editor.Undo();
+                Check(editor.Text == "ABC 选择文本 XYZ", "original application can undo");
+                editor.ReadOnly = true;
+                Check(SelectionOrigin.ForEditor(window.Handle, editor.Handle) == null, "read-only origin");
+                editor.ReadOnly = false;
                 editor.Select(4, 0);
                 var caret = ReadControl(editor, 16);
                 Check(caret != null && !caret.CanCopy && string.IsNullOrEmpty(caret.SelectedText), "do not copy an unselected line");
                 password.SelectAll();
                 Check(ReadControl(password, 16) == null, "password field excluded");
+                Check(SelectionOrigin.ForEditor(window.Handle, password.Handle) == null, "password cannot be replaced");
             }
         }
 
@@ -204,6 +234,61 @@ namespace DshSelect
             var edited = config.FindTemplate("translate", "general");
             Check(edited.IsModified && edited.Prompt == "自己的模板" && edited.Description == original.Description, "template override");
             Check(config.FindBuiltInTemplate("translate", "general").Prompt != edited.Prompt, "built-in remains unchanged");
+        }
+
+        private static void CheckFollowups()
+        {
+            var config = new HelperConfig();
+            var replies = new List<Dictionary<string, object>>();
+            int requests = 0;
+            using (var win = new ResultWindowForm(config, "optimize", "第一段", "run0", null,
+                new Point(20, 20), w => w.BeginStreamingState("run" + (++requests)), w => {}))
+            {
+                win.Connect(replies.Add, new ModelCatalogCache(), null, "demo.exe");
+                var done = new Dictionary<string, object> { { "provider", "p" }, { "model", "m" } };
+                win.AppendDelta("初稿");
+                win.CompleteTurn(done);
+                win.CompleteTurn(done);
+                Check(win.TurnCount == 1 && replies.Count == 0, "no automatic save");
+                win.Ask("精简");
+                var payload = win.RunPayload();
+                Check((string)payload["followup"] == "精简" && ((Array)payload["turns"]).Length == 1, "follow-up pairs");
+                win.AppendDelta("修改稿");
+                win.CompleteTurn(done);
+                Check(win.TurnCount == 2, "two turns");
+                var controls = win.Controls.OfType<Panel>().SelectMany(p => p.Controls.OfType<Button>());
+                Check(controls.Any(b => b.Text == "保存到 DSH") && controls.Any(b => b.Text == "追问"), "window commands");
+                var targets = new Dictionary<string, object> { { "workspaces", new object[] {
+                    new Dictionary<string, object> { { "id", "w" }, { "title", "测试" }, { "path", "sample" } }
+                } } };
+                foreach (bool confirm in new[] { false, true })
+                {
+                    win.RequestSave();
+                    Check(replies.Count == 1 && (string)replies[0]["type"] == "workspaces" && !replies[0].ContainsKey("turns"), "query workspaces without text");
+                    replies.Clear();
+                    using (var check = new System.Windows.Forms.Timer { Interval = 40 })
+                    {
+                        check.Tick += (s, e) => {
+                            var dialog = Application.OpenForms.Cast<Form>().FirstOrDefault(f => f.Text == "保存对话到 DSH");
+                            if (dialog == null) return;
+                            check.Stop();
+                            var button = dialog.Controls.OfType<Panel>().SelectMany(p => p.Controls.OfType<Button>())
+                                .Single(b => b.Text == (confirm ? "保存到 DSH" : "取消"));
+                            button.PerformClick();
+                        };
+                        check.Start();
+                        win.ChooseWorkspace(targets);
+                    }
+                    Check(replies.Count == (confirm ? 1 : 0), "confirmation gate");
+                }
+                Check((string)replies[0]["workspaceId"] == "w" && ((Array)replies[0]["turns"]).Length == 2, "save both completed turns");
+                win.Saved(new Dictionary<string, object> { { "id", "saved" } });
+                win.RequestSave();
+                Check(replies.Count == 1, "prevent duplicate save");
+                replies.Clear();
+                win.CloseAndWipe();
+                Check(win.TurnCount == 0 && win.SourceText == null && replies.Count == 0, "clears temporary history");
+            }
         }
 
         private static void CheckPartialResult()

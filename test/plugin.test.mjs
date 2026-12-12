@@ -1388,7 +1388,7 @@ assert.equal(latestConfigPush.actionConfigs.optimize.templateId, "custom");
   // Dirty draft preservation: edit translate prompt + excludedApps, trigger window focus refresh, verify drafts preserved!
   const promptArea = findAll(rootTree, (n) => n.type === "textarea")[0];
   promptArea.props.onChange({ target: { value: "未保存的翻译草稿" } });
-  const excludedInput = findAll(rootTree, (n) => n.type === "input" && n.props?.className === "dsel-input")[0];
+  const excludedInput = findAll(rootTree, (n) => n.type === "input" && n.props?.placeholder?.includes("mstsc.exe"))[0];
   excludedInput.props.onChange({ target: { value: "mstsc.exe, dirty-app.exe" } });
 
   // Verify "已自定义" badge + dirty button indicator appear immediately
@@ -1401,7 +1401,7 @@ assert.equal(latestConfigPush.actionConfigs.optimize.templateId, "custom");
   await new Promise((r) => setTimeout(r, 30));
 
   assert.equal(findAll(rootTree, (n) => n.type === "textarea")[0].props.value, "未保存的翻译草稿", "Dirty prompt draft must survive focus refresh");
-  assert.equal(findAll(rootTree, (n) => n.type === "input" && n.props?.className === "dsel-input")[0].props.value, "mstsc.exe, dirty-app.exe", "Dirty excludedApps draft must survive focus refresh");
+  assert.equal(findAll(rootTree, (n) => n.type === "input" && n.props?.placeholder?.includes("mstsc.exe"))[0].props.value, "mstsc.exe, dirty-app.exe", "Dirty excludedApps draft must survive focus refresh");
 
   // Save ONLY excludedApps -> dirty excluded clears, while dirty translate prompt draft remains intact!
   const saveExcludedBtn = findAll(rootTree, (n) => n.type === "button" && textOf(n) === "保存")[0];
@@ -1442,6 +1442,27 @@ assert.equal(latestConfigPush.actionConfigs.optimize.templateId, "custom");
   await new Promise((r) => setTimeout(r, 30));
   const emptySlider = findAll(rootTree, (n) => n.props?.className?.includes("dsel-effort-empty"))[0];
   assert.ok(textOf(emptySlider).includes("不支持调节 · 当前模型直接输出"));
+
+  const wfButton = label => findAll(rootTree, n => n.type === "button" && textOf(n) === label)[0];
+  const wfEditor = () => findAll(rootTree, n => n.props?.className === "dsel-editor")[0];
+  assert.equal(apiSettings.hotkeysEnabled, false);
+  assert.equal(apiSettings.customActions.length, 0);
+  wfButton("＋ 新建 AI 功能").props.onClick();
+  findAll(wfEditor(), n => n.type === "input")[0].props.onChange({ target: { value: "大纲" } });
+  findAll(wfEditor(), n => n.type === "textarea")[0].props.onChange({ target: { value: "提取大纲" } });
+  wfButton("保存功能").props.onClick();
+  await new Promise(setImmediate);
+  assert.equal(apiSettings.customActions[0].prompt, "提取大纲");
+  wfButton("移除").props.onClick();
+  wfButton("确认移除").props.onClick();
+  await new Promise(setImmediate);
+  assert.equal(apiSettings.customActions.length, 0);
+  assert.equal(apiSettings.hotkeysEnabled, false);
+  wfButton("＋ 添加应用").props.onClick();
+  findAll(wfEditor(), n => n.type === "input")[0].props.onChange({ target: { value: "Code.exe" } });
+  wfButton("保存规则").props.onClick();
+  await new Promise(setImmediate);
+  assert.equal(apiSettings.appRules[0].exe, "code.exe");
 
   // Run all effect cleanups so no timers keep Node event loop alive
   for (const slot of hookStore.values()) {

@@ -18,6 +18,7 @@ namespace DshSelect
         private readonly Action<string, string, Point, RunModelOverride, bool> _onActionSelected;
         private readonly Action _onRequestFreshModels;
         private readonly Action<RunModelOverride> _onWarmRoute;
+        public string HoverAction { get { return _hoverSlot >= 0 && _hoverSlot < _config.Actions.Count ? _config.Actions[_hoverSlot].Id : ""; } }
         private readonly ModelQuickPanelForm _drawer;
         private readonly MiniTooltipForm _miniTip;
         private readonly System.Windows.Forms.Timer _fadeTimer;
@@ -98,6 +99,7 @@ namespace DshSelect
             {
                 _tipTimer.Stop();
                 ShowTooltipForHoveredSlot();
+                if (Visible && HoverAction.Length > 0 && _onWarmRoute != null) _onWarmRoute(_drawer.BuildRunOverrideIfNeeded());
             };
         }
 
@@ -447,7 +449,16 @@ namespace DshSelect
                     }
 
                     var ir = new Rectangle(r.X + (r.Width - iconSz) / 2, r.Y + (r.Height - iconSz) / 2, iconSz, iconSz);
-                    PixelIcons.DrawAction(g, _config.Actions[i].Id, ir, hovered ? _palette.PixelInk : _palette.PixelMid);
+                    var item = _config.Actions[i];
+                    Color ink = hovered ? _palette.PixelInk : _palette.PixelMid;
+                    if (!string.IsNullOrEmpty(item.Icon))
+                    {
+                        using (var brush = new SolidBrush(ink))
+                        using (var font = new Font("Microsoft YaHei UI", 12f * _scale, FontStyle.Bold, GraphicsUnit.Pixel))
+                        using (var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                            g.DrawString(item.Icon, font, brush, r, center);
+                    }
+                    else PixelIcons.DrawAction(g, item.Id, ir, ink);
                 }
 
                 // Right vertical hairline divider before ">"

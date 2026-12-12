@@ -18,6 +18,9 @@ namespace DshSelect
         private readonly HelperConfig _config = new HelperConfig();
         private readonly ModelCatalogCache _catalog = new ModelCatalogCache();
         private readonly Form _marshalHost;
+        private readonly ShortcutBindings _shortcuts;
+        private SelectionOrigin _origin;
+        private string _sourceApp = "";
         private readonly SelectionToolbarForm _toolbar;
         private SettingsWindowForm _settingsWindow;
         private readonly List<ResultWindowForm> _resultWindows = new List<ResultWindowForm>();
@@ -67,6 +70,7 @@ namespace DshSelect
             };
             IntPtr h = _marshalHost.Handle;
             GC.KeepAlive(h);
+            _shortcuts = new ShortcutBindings(h, RunShortcut);
 
             _toolbar = new SelectionToolbarForm(
                 _config,
@@ -87,6 +91,7 @@ namespace DshSelect
             SendJson(new Dictionary<string, object>
             {
                 { "type", "ready" },
+                { "version", "1.2.0" },
                 { "pid", _ownPid }
             });
             TrimIfIdle();
@@ -115,8 +120,8 @@ namespace DshSelect
 
         private void HandleWarmRoute(RunModelOverride overrideInfo)
         {
-            if (_isShuttingDown || !_config.FastMode) return;
-            var payload = new Dictionary<string, object> { { "type", "warm" }, { "textLength", _toolbar.SelectionLength } };
+            if (_isShuttingDown) return;
+            var payload = new Dictionary<string, object> { { "type", "warm" }, { "action", _toolbar.HoverAction }, { "textLength", _toolbar.SelectionLength } };
             if (overrideInfo != null)
             {
                 payload["override"] = overrideInfo.ToPayload();
@@ -319,15 +324,15 @@ namespace DshSelect
                     short wheelDelta = (short)((mouseData >> 16) & 0xFFFF);
                     long tick = Environment.TickCount;
 
-                    bool trigger = msg == NativeMethods.WM_LBUTTONUP && IsTriggerModifierSatisfied();
-                    bool shift = trigger && NativeMethods.IsKeyDown(NativeMethods.VK_SHIFT);
+                    string trigger = msg == NativeMethods.WM_LBUTTONUP ? TriggerGesture() : "";
+                    bool shift = trigger.Length > 0 && NativeMethods.IsKeyDown(NativeMethods.VK_SHIFT);
                     RunOnUi(() => HandleMouseEventOnUi(msg, pt, wheelDelta, tick, trigger, shift));
                 }
             }
             return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
         }
 
-        private void HandleMouseEventOnUi(int msg, NativeMethods.POINT pt, short wheelDelta, long tick, bool trigger, bool shiftHeld)
+        private void HandleMouseEventOnUi(int msg, NativeMethods.POINT pt, short wheelDelta, long tick, string trigger, bool shiftHeld)
         {
             if (_isShuttingDown) return;
             var screenPt = new Point(pt.X, pt.Y);
@@ -392,7 +397,12 @@ namespace DshSelect
                 if (!_mouseDownTracking) return;
                 _mouseDownTracking = false;
 
-                if (!_hasHostConfig || !trigger || !_config.Enabled || _config.Actions.Count == 0) return;
+                if (!_hasHostConfig || trigger.Length == 0 || !_config.Enabled || _config.Actions.Count == 0) return;
+                string required = _config.TriggerMode;
+                AppRule rule;
+                if (_config.Rules.Count > 0 && _config.Rules.TryGetValue(NativeMethods.GetProcessNameForWindow(_downFgHwnd), out rule)
+                    && rule.Trigger != "inherit") required = rule.Trigger;
+                if (trigger != required) return;
 
                 long elapsed = unchecked((uint)(tick - _downTick));
                 int dx = pt.X - _downPt.X;
@@ -488,6 +498,7 @@ namespace DshSelect
 
         private void HandleEscapeOnUi()
         {
+            if (_resultWindows.Exists(w => w.Interacting)) return;
             if (_toolbar.Visible)
             {
                 _toolbar.HideAndWipe();
@@ -512,16 +523,23 @@ namespace DshSelect
             }
         }
 
-        private bool IsTriggerModifierSatisfied()
+        private string TriggerGesture()
         {
             bool ctrl = NativeMethods.IsKeyDown(NativeMethods.VK_CONTROL);
             bool alt = NativeMethods.IsKeyDown(NativeMethods.VK_MENU);
             bool win = NativeMethods.IsKeyDown(NativeMethods.VK_LWIN) || NativeMethods.IsKeyDown(NativeMethods.VK_RWIN);
-            if (win) return false;
+            if (win || (ctrl && alt)) return "";
+            return ctrl ? "ctrl" : alt ? "alt" : "auto";
+        }
 
-            if (_config.TriggerMode == "ctrl") return ctrl && !alt;
-            if (_config.TriggerMode == "alt") return alt && !ctrl;
-            return !ctrl && !alt;
+        private void RunShortcut(string action)
+        {
+            if (!_config.HotkeysEnabled || !_hasHostConfig || !_config.Enabled || _isShuttingDown) return;
+            IntPtr fg = NativeMethods.GetForegroundWindow();
+            var cursor = Cursor.Position;
+            var pt = new NativeMethods.POINT { X = cursor.X, Y = cursor.Y };
+            _toolbar.HideAndWipe();
+            ScheduleCapture(Interlocked.Increment(ref _selectionGen), pt, pt, fg, new NativeMethods.RECT(), false, false, 35, action);
         }
 
         private void ScheduleCapture(
@@ -532,7 +550,8 @@ namespace DshSelect
             NativeMethods.RECT downFgRect,
             bool isDrag,
             bool preferAbove,
-            int delayMs)
+            int delayMs,
+            string shortcut = null)
         {
             IntPtr owner = _marshalHost.Handle;
             Volatile.Write(ref _pendingCapture, gen);
@@ -572,9 +591,15 @@ namespace DshSelect
                         return;
                     }
 
+                    string app = NativeMethods.GetProcessNameForWindow(fg).ToLowerInvariant();
+                    AppRule rule;
+                    _config.Rules.TryGetValue(app, out rule);
+                    if (rule != null && (rule.Trigger == "off" || (shortcut == null && rule.Trigger == "keys"))) return;
                     bool truncated;
-                    string captured = SelectionCapturer.Capture(_config, isTerminal, isExplorer, owner, fgPid, stillCurrent, out truncated);
+                    string captured = SelectionCapturer.Capture(_config, isTerminal, isExplorer, owner, fgPid, stillCurrent, out truncated, rule != null && rule.NoCopy);
                     if (string.IsNullOrEmpty(captured) || !stillCurrent()) return;
+                    var origin = truncated || isTerminal || isExplorer || (rule != null && rule.NoReplace)
+                        ? null : SelectionOrigin.Capture(fg);
 
                     var anchor = new Point(upPt.X, upPt.Y);
                     RunOnUi(() =>
@@ -582,7 +607,10 @@ namespace DshSelect
                         Interlocked.CompareExchange(ref _pendingCapture, 0, gen);
                         if (!stillCurrent()) return;
                         _dirtySinceTrim = true;
-                        _toolbar.ShowForSelection(captured, anchor, preferAbove, truncated);
+                        _origin = origin;
+                        _sourceApp = app;
+                        if (shortcut != null && shortcut != "toolbar") HandleActionSelected(shortcut, captured, anchor, null, truncated);
+                        else _toolbar.ShowForSelection(captured, anchor, preferAbove, truncated);
                     });
                     posted = true;
                 }
@@ -601,7 +629,7 @@ namespace DshSelect
 
             foreach (var existing in new List<ResultWindowForm>(_resultWindows))
             {
-                if (!existing.IsWiped && !existing.IsPinned)
+                if (!existing.IsWiped && !existing.IsPinned && !existing.Interacting)
                 {
                     existing.CloseAndWipe();
                 }
@@ -619,20 +647,6 @@ namespace DshSelect
 
             string reqId = Guid.NewGuid().ToString("N");
 
-            // Dispatch request to Node host FIRST so upstream LLM call starts in parallel while WinForms creates the popup HWND
-            var payload = new Dictionary<string, object>
-            {
-                { "type", "run" },
-                { "requestId", reqId },
-                { "action", actionId },
-                { "text", selectedText }
-            };
-            if (runOverride != null)
-            {
-                payload["override"] = runOverride.ToPayload();
-            }
-            SendJson(payload);
-
             var win = new ResultWindowForm(
                 _config,
                 actionId,
@@ -644,8 +658,12 @@ namespace DshSelect
                 HandleWindowClosedAndWiped
             ) { SelectionTruncated = truncated };
 
+            win.Connect(SendJson, _catalog, _origin, _sourceApp);
+            _origin = null;
+            _sourceApp = "";
             _resultWindows.Add(win);
             _windowsByRequest[reqId] = win;
+            SendJson(win.RunPayload());
             win.ShowWindow();
         }
 
@@ -667,18 +685,7 @@ namespace DshSelect
             _windowsByRequest[newReqId] = win;
             win.BeginStreamingState(newReqId);
 
-            var payload = new Dictionary<string, object>
-            {
-                { "type", "run" },
-                { "requestId", newReqId },
-                { "action", win.ActionId },
-                { "text", win.SourceText }
-            };
-            if (win.RunOverride != null)
-            {
-                payload["override"] = win.RunOverride.ToPayload();
-            }
-            SendJson(payload);
+            SendJson(win.RunPayload());
         }
 
         private void HandleWindowClosedAndWiped(ResultWindowForm win)
@@ -750,6 +757,8 @@ namespace DshSelect
                 _dirtySinceTrim = true;
                 _config.ApplyFromDictionary(msg);
                 _hasHostConfig = true;
+                var failed = _shortcuts.Apply(_config);
+                SendJson(new Dictionary<string, object> { { "type", "shortcutStatus" }, { "failures", failed } });
                 if (!_config.Enabled)
                 {
                     _toolbar.HideAndWipe();
@@ -779,6 +788,8 @@ namespace DshSelect
                 string txt = msg.TryGetValue("text", out textObj) ? (textObj as string) : "DeepSeek Harness ephemeral selection preview.";
                 var area = Screen.FromPoint(Cursor.Position).WorkingArea;
                 var centerAnchor = new Point(area.Left + (area.Width - 380) / 2, area.Top + (area.Height - 200) / 2);
+                _origin = null;
+                _sourceApp = "";
                 HandleActionSelected(string.IsNullOrWhiteSpace(act) ? "translate" : act, txt, centerAnchor, null);
                 return;
             }
@@ -802,8 +813,11 @@ namespace DshSelect
             }
             else if (type == "done")
             {
-                win.MarkDone();
+                win.CompleteTurn(msg);
             }
+            else if (type == "workspaces") win.ChooseWorkspace(msg);
+            else if (type == "progress") win.Status(HelperConfig.Field(msg, "message"));
+            else if (type == "saved") win.Saved(msg);
             else if (type == "error")
             {
                 object errObj;
@@ -840,6 +854,7 @@ namespace DshSelect
             try { SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged; } catch { }
             try { if (_parentProcess != null) { _parentProcess.Dispose(); _parentProcess = null; } } catch { }
 
+            _shortcuts.Dispose();
             UninstallHooks();
             try { _toolbar.HideAndWipe(); _toolbar.Dispose(); } catch { }
             try { if (_settingsWindow != null && !_settingsWindow.IsClosed) _settingsWindow.CloseWindow(); } catch { }
