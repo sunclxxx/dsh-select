@@ -1,8 +1,8 @@
 {
   "name": "dsh-select",
   "displayName": "DSH Select",
-  "version": "1.0.0",
-  "description": "Ephemeral global text-selection tool plugin for DeepSeek Harness — translate, explain, and optimize prompts anywhere on Windows with all DSH models, zero history, zero tray/taskbar icons.",
+  "version": "1.1.0",
+  "description": "Translate, explain, and optimize selected text on Windows using models configured in DeepSeek Harness, with streaming results and no plugin conversation history.",
   "author": "sunclxxx",
   "repository": {
     "type": "git",
@@ -55,7 +55,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node test/plugin.test.mjs",
+    "test": "node --test",
     "build:native": "node -e \"import('./lib/runtime-builder.js').then(m => m.ensureHelperExecutable({ force: true })).then(r => console.log(JSON.stringify(r)))\""
   }
 }

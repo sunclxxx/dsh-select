@@ -1,0 +1,69 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+import { compileNative } from "../lib/runtime-builder.js";
+
+test("native build cache tracks every module and the shared templates", {
+  skip: process.platform !== "win32", timeout: 100000
+}, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-select-build-"));
+  const previousHome = process.env.DSH_HOME;
+  try {
+    const root = path.join(dir, "本地插件, v1");
+    fs.mkdirSync(root);
+    for (const entry of ["lib", "native", "package.json"]) {
+      fs.cpSync(new URL("../" + entry, import.meta.url), path.join(root, entry), { recursive: true });
+    }
+    process.env.DSH_HOME = path.join(dir, "home");
+    const builder = await import(pathToFileURL(path.join(root, "lib/runtime-builder.js")));
+    const first = await builder.ensureHelperExecutable();
+    assert.equal(first.rebuilt, true);
+    assert.equal((await builder.ensureHelperExecutable()).rebuilt, false);
+    const files = fs.readdirSync(path.join(root, "native")).filter((f) => f.endsWith(".cs"));
+    for (const file of [...files.map((f) => "native/" + f), "lib/templates.json"]) {
+      const source = path.join(root, file);
+      const before = fs.readFileSync(source);
+      fs.appendFileSync(source, "\n");
+      assert.equal(builder.getRuntimeStatus().needsRebuild, true, file);
+      fs.writeFileSync(source, before);
+      assert.equal(builder.getRuntimeStatus().needsRebuild, false, file);
+    }
+    fs.unlinkSync(path.join(root, "native/Models.cs"));
+    assert.equal(builder.getRuntimeStatus().needsRebuild, true);
+    await assert.rejects(builder.ensureHelperExecutable(), /Models\.cs/);
+    assert.ok(fs.existsSync(first.exePath), "a failed rebuild preserves the existing executable");
+  } finally {
+    if (previousHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previousHome;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("native Windows helper", {
+  skip: process.platform !== "win32", timeout: 100000
+}, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-select-native-"));
+  try {
+    const exe = path.join(dir, "NativeChecks.exe");
+    const checks = fileURLToPath(new URL("./NativeChecks.cs", import.meta.url));
+    await compileNative(exe, ["/main:DshSelect.NativeChecks", checks]);
+    const run = (args) => promisify(execFile)(exe, args, { windowsHide: true, timeout: 15000 });
+    await t.test("embedded templates, partial output, cancellation and clipboard guards", () => run(["window"]));
+    await t.test("Windows UI Automation reads selections and excludes carets and passwords", () => run(["selection"]));
+    await t.test("Win32 clipboard round trip on a private window station", async (t) => {
+      try {
+        await run(["clipboard"]);
+      } catch (err) {
+        if (err.code !== 77) throw err;
+        t.skip("This Windows session cannot create a fresh window station for an isolated clipboard.");
+      }
+    });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

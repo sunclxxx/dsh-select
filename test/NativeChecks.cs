@@ -1,0 +1,227 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Drawing;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace DshSelect
+{
+    internal static class NativeChecks
+    {
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr CreateWindowStation(string name, uint flags, uint access, IntPtr security);
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool SetProcessWindowStation(IntPtr station);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr CreateDesktop(string name, IntPtr device, IntPtr mode, uint flags, uint access, IntPtr security);
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool SetThreadDesktop(IntPtr desktop);
+
+        private static void Check(bool condition, string message)
+        {
+            if (!condition) throw new InvalidOperationException(message);
+        }
+
+        [STAThread]
+        private static int Main(string[] args)
+        {
+            try
+            {
+                if (args.Length == 1 && args[0] == "selection")
+                {
+                    CheckSelection();
+                    return 0;
+                }
+                if (args.Length == 1 && args[0] == "window")
+                {
+                    CheckTemplates();
+                    CheckPartialResult();
+                    Check(DshSelectAppContext.DismissSelectionOnKey(NativeMethods.VK_ESCAPE, 0), "Escape cancels pending capture");
+                    Check(DshSelectAppContext.DismissSelectionOnKey(NativeMethods.VK_C, 0), "physical copy cancels pending capture");
+                    Check(!DshSelectAppContext.DismissSelectionOnKey(NativeMethods.VK_C, NativeMethods.LLKHF_INJECTED), "fallback can complete");
+                    Check(!DshSelectAppContext.DismissSelectionOnKey(0xA2, 0), "modifier alone keeps selection");
+                    Check(ClipboardHelper.IsExpectedCopy(42, 42, 10, 10), "expected copy");
+                    Check(!ClipboardHelper.IsExpectedCopy(42, 42, 10, 11), "newer copy");
+                    Check(!ClipboardHelper.IsExpectedCopy(42, 43, 10, 10), "different writer");
+                    Check(!ClipboardHelper.CanRestoreFormat(2) && !ClipboardHelper.CanRestoreFormat(15), "bitmap and files");
+                    bool truncated;
+                    var limit = new HelperConfig { MaxChars = 3 };
+                    Check(SelectionCapturer.NormalizeCaptured("AB🌱more", limit, out truncated) == "AB" && truncated, "selection limit preserves emoji");
+                    Check(SelectionCapturer.NormalizeCaptured("AB", limit, out truncated) == "AB" && !truncated, "complete selection");
+                    return 0;
+                }
+                // Window stations have independent clipboards. Never run these checks
+                // on the interactive station, even when isolation is unavailable.
+                // A system-assigned name works for standard users. CREATE_ONLY
+                // guarantees we cannot attach to a station used by another process.
+                IntPtr station = CreateWindowStation(null, 1, 0x37f, IntPtr.Zero);
+                if (station == IntPtr.Zero)
+                    station = CreateWindowStation("DshSelectTest-" + Guid.NewGuid().ToString("N"), 1, 0x37f, IntPtr.Zero);
+                if (station == IntPtr.Zero)
+                {
+                    int code = Marshal.GetLastWin32Error();
+                    if (code != 5 && code != 183) throw new Win32Exception(code, "CreateWindowStation");
+                    Console.Error.WriteLine("CreateWindowStation " + code);
+                    return 77;
+                }
+                if (!SetProcessWindowStation(station)) throw new Win32Exception(Marshal.GetLastWin32Error(), "SetProcessWindowStation");
+                IntPtr desktop = CreateDesktop("test", IntPtr.Zero, IntPtr.Zero, 0, 0x1ff, IntPtr.Zero);
+                if (desktop == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateDesktop");
+                if (!SetThreadDesktop(desktop)) throw new Win32Exception(Marshal.GetLastWin32Error(), "SetThreadDesktop");
+                using (var window = new Form()) CheckClipboard(window.Handle);
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine(ex);
+                return 1;
+            }
+        }
+
+        // Query only handles created by this test. Never inspect the user's focused
+        // window or change focus. UI Automation must run off the window's UI thread.
+        private static SelectionCapturer.UiaResult ReadControl(Control control, int limit)
+        {
+            IntPtr handle = control.Handle;
+            SelectionCapturer.UiaResult selection = null;
+            Exception failure = null;
+            var reader = new Thread(() =>
+            {
+                try
+                {
+                    var element = System.Windows.Automation.AutomationElement.FromHandle(handle);
+                    selection = SelectionCapturer.ReadElement(element, limit);
+                }
+                catch (Exception ex) { failure = ex; }
+            }) { IsBackground = true };
+            reader.SetApartmentState(ApartmentState.MTA);
+            reader.Start();
+            var watch = Stopwatch.StartNew();
+            while (!reader.Join(5))
+            {
+                Application.DoEvents();
+                if (watch.ElapsedMilliseconds > 3000) throw new TimeoutException("UI Automation");
+            }
+            if (failure != null) throw failure;
+            return selection;
+        }
+
+        private static void CheckSelection()
+        {
+            using (var window = new Form())
+            using (var editor = new TextBox { Parent = window, Text = "ABC 选择文本 XYZ" })
+            using (var password = new TextBox { Parent = window, UseSystemPasswordChar = true, Text = "fixture" })
+            {
+                var handle = editor.Handle;
+                editor.Select(4, 4);
+                var selection = ReadControl(editor, 16);
+                Check(selection != null && selection.SelectedText == "选择文本", "UI Automation reads just the selection");
+                Check(ReadControl(editor, 2).SelectedText == "选择", "bounded UI Automation read");
+                editor.Select(4, 0);
+                var caret = ReadControl(editor, 16);
+                Check(caret != null && !caret.CanCopy && string.IsNullOrEmpty(caret.SelectedText), "do not copy an unselected line");
+                password.SelectAll();
+                Check(ReadControl(password, 16) == null, "password field excluded");
+            }
+        }
+
+        private static string CurrentText(IntPtr owner)
+        {
+            Check(NativeMethods.OpenClipboard(owner), "open for verification");
+            try
+            {
+                IntPtr data = NativeMethods.GetClipboardData(NativeMethods.CF_UNICODETEXT);
+                IntPtr ptr = NativeMethods.GlobalLock(data);
+                try { return Marshal.PtrToStringUni(ptr); }
+                finally { NativeMethods.GlobalUnlock(data); }
+            }
+            finally { NativeMethods.CloseClipboard(); }
+        }
+
+        private static void CheckClipboard(IntPtr owner)
+        {
+            string original = "原剪贴板 🌱";
+            Check(ClipboardHelper.SetEphemeralText(owner, original), "copy result with a valid window owner");
+            Check(CurrentText(owner) == original, "Unicode result");
+            uint history = NativeMethods.RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing");
+            Check(NativeMethods.IsClipboardFormatAvailable(history), "clipboard history exclusion");
+            var slots = new List<ClipboardHelper.ClipSlot>();
+            uint sequence;
+            uint pid = (uint)Process.GetCurrentProcess().Id;
+            try
+            {
+                Check(ClipboardHelper.TrySnapshot(owner, slots, out sequence), "snapshot all text formats");
+                Check(ClipboardHelper.SetEphemeralText(owner, "copied selection"), "source copy");
+                uint copied = NativeMethods.GetClipboardSequenceNumber();
+                Check(ClipboardHelper.SetEphemeralText(owner, "newer clipboard"), "concurrent copy");
+                Check(ClipboardHelper.ReadAndRestore(owner, pid, copied, 100, slots, () => true) == "", "reject stale sequence");
+                Check(CurrentText(owner) == "newer clipboard", "newer clipboard survived");
+                copied = NativeMethods.GetClipboardSequenceNumber();
+                Check(ClipboardHelper.ReadAndRestore(owner, pid + 1, copied, 100, slots, () => true) == "", "reject other writer");
+                Check(CurrentText(owner) == "newer clipboard", "other writer survived");
+                copied = NativeMethods.GetClipboardSequenceNumber();
+                Check(ClipboardHelper.ReadAndRestore(owner, pid, copied, 5, slots, () => true) == "newer", "bounded capture");
+                Check(CurrentText(owner) == original, "original text restored");
+            }
+            finally
+            {
+                foreach (var slot in slots) if (slot.Data != IntPtr.Zero) NativeMethods.GlobalFree(slot.Data);
+            }
+
+            uint privateFormat = NativeMethods.RegisterClipboardFormat("DshSelectTest-PrivateObject");
+            Check(NativeMethods.OpenClipboard(owner), "open for private format");
+            try
+            {
+                Check(NativeMethods.EmptyClipboard(), "empty private clipboard");
+                IntPtr data = NativeMethods.GlobalAlloc(NativeMethods.GMEM_MOVEABLE, new UIntPtr(4));
+                Check(NativeMethods.SetClipboardData(privateFormat, data) != IntPtr.Zero, "set private format");
+            }
+            finally { NativeMethods.CloseClipboard(); }
+            Check(!ClipboardHelper.TrySnapshot(owner, new List<ClipboardHelper.ClipSlot>(), out sequence), "skip unsupported format");
+            Check(NativeMethods.IsClipboardFormatAvailable(privateFormat), "private format survived");
+        }
+
+        private static void CheckTemplates()
+        {
+            var config = new HelperConfig();
+            foreach (string action in new[] { "translate", "explain", "optimize" })
+            {
+                var templates = config.GetTemplatesForAction(action);
+                Check(templates.Count == 5 && templates.Select(t => t.Id).Distinct().Count() == 5, action + " embedded templates");
+                Check(templates.All(t => t.IsBuiltin && t.Label.Length > 0 && t.Description.Length > 0 && t.Prompt.Length > 0), action + " content");
+                Check(templates[0].Id == "general" && config.ActionConfigs[action].Prompt == templates[0].Prompt, action + " default");
+            }
+            var original = config.FindBuiltInTemplate("translate", "general");
+            Check(original.Label == "通用翻译" && original.Prompt.Contains("{{TARGET_RULE}}"), "Chinese labels and target rule");
+            config.ActionConfigs["translate"].CustomTemplates.Add(new PromptTemplateEntry
+            {
+                Id = "general", Label = "自定义", Prompt = "自己的模板"
+            });
+            var edited = config.FindTemplate("translate", "general");
+            Check(edited.IsModified && edited.Prompt == "自己的模板" && edited.Description == original.Description, "template override");
+            Check(config.FindBuiltInTemplate("translate", "general").Prompt != edited.Prompt, "built-in remains unchanged");
+        }
+
+        private static void CheckPartialResult()
+        {
+            var config = new HelperConfig();
+            int closed = 0;
+            using (var win = new ResultWindowForm(config, "translate", "sample", "fixture", null,
+                new Point(20, 20), w => {}, w => closed++))
+            {
+                var body = win.Controls.OfType<Panel>().SelectMany(p => p.Controls.OfType<RichTextBox>()).Single();
+                GC.KeepAlive(body.Handle); // Render into a hidden RichEdit without taking desktop focus.
+                win.AppendDelta("Partial translation");
+                win.MarkError("Output limit");
+                win.RefreshTheme(config);
+                Check(body.Text.Contains("Partial translation") && body.Text.Contains("Output limit"), "partial result and status");
+                win.CloseAndWipe();
+                Check(win.IsWiped && win.SourceText == null && closed == 1, "close cancels and releases text once");
+            }
+        }
+    }
+}

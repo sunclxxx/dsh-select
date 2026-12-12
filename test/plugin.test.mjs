@@ -102,6 +102,7 @@ assert.equal(optReq.system, DEFAULT_PROMPTS.optimize);
 // ---- 3. Live multi-provider model catalog & route resolution ----
 const llmCalls = [];
 let prepareCallCount = 0;
+let prepareBarrier = null;
 const mockLlm = {
   listProviders() {
     return [
@@ -157,6 +158,7 @@ const mockLlm = {
   },
   async prepareCall(config, signal, configure) {
     prepareCallCount += 1;
+    if (prepareBarrier) await prepareBarrier;
     const modelInfo = await this.resolveModelInfo(config.provider, config.model);
     let proposed = { ...config };
     if (typeof configure === "function") {
@@ -171,11 +173,25 @@ const mockLlm = {
         throw new Error("UNSUPPORTED_REASONING_EFFORT");
       }
     }
+    let dispatched = false;
     return {
-      config: { ...proposed },
+      config: Object.freeze({ ...proposed }),
       stream(options) {
+        // DSH's one-shot prepared handle rejects any control changed after configure.
+        assert.equal(dispatched, false);
+        dispatched = true;
+        for (const key of ["provider", "model", "reasoningEffort", "maxTokens", "temperature", "stop"]) {
+          assert.deepEqual(options[key], proposed[key], `Prepared control changed: ${key}`);
+        }
         llmCalls.push(options);
         return (async function* () {
+          const fixture = options.messages[0].content[0].text;
+          if (fixture.startsWith("END_")) {
+            const kind = fixture.slice(4);
+            if (kind !== "stop") yield { type: "text-delta", text: "已有正文" };
+            if (kind !== "disconnect") yield { type: "finish", reason: { kind } };
+            return;
+          }
           if (options.messages[0].content[0].text === "TRIGGER_ERROR") {
             yield {
               type: "finish",
@@ -239,11 +255,69 @@ const rActionOverride = await resolveEffectiveRoute(
 );
 assert.equal(rActionOverride.provider, "workbuddy");
 assert.equal(rActionOverride.model, "claude-sonnet-4");
+await assert.rejects(resolveEffectiveRoute("explain", sanitizeSettings({}), mockLlm, mockDefaultModel,
+  { provider: "removed-provider", model: "chosen-model" }), /removed-provider/);
+const unlisted = await resolveEffectiveRoute("translate", sanitizeSettings({}), mockLlm, mockDefaultModel,
+  { provider: "workbuddy", model: "custom-unlisted-id" });
+assert.equal(unlisted.model, "custom-unlisted-id");
+
+let activeLookups = 0, peakLookups = 0;
+const largeCatalog = await buildLiveModelCatalog({
+  listProviders: () => [{ id: "many" }],
+  listModels: async () => Array.from({ length: 32 }, (_, i) => ({ id: String(i) })),
+  async resolveModelInfo() {
+    peakLookups = Math.max(peakLookups, ++activeLookups);
+    await new Promise(setImmediate);
+    activeLookups--;
+    return {};
+  }
+});
+assert.equal(largeCatalog.groups[0].models.length, 32);
+assert.equal(peakLookups, 6);
+
+// One stalled provider or optional reasoning lookup must not block healthy routes.
+let lateList, lateInfo, metadataSignal;
+const stalledCatalog = {
+  listProviders: () => [{ id: "offline" }, { id: "online" }],
+  listModels: (id) => id === "offline"
+    ? new Promise((resolve) => { lateList = resolve; })
+    : [{ id: "a" }, { id: "b" }],
+  resolveModelInfo(_provider, model, signal) {
+    metadataSignal = signal;
+    return model === "a" ? new Promise((resolve) => { lateInfo = resolve; })
+      : { reasoning: { efforts: [{ id: "low" }] } };
+  }
+};
+const partial = await buildLiveModelCatalog(stalledCatalog, null, undefined, 25);
+assert.equal(metadataSignal.aborted, true);
+assert.deepEqual(partial.groups.map((group) => group.id), ["online"]);
+assert.match(partial.failures[0].message, /超时/);
+assert.equal(partial.groups[0].models[1].reasoning.efforts[0].id, "low");
+const snapshot = structuredClone(partial);
+lateList([{ id: "late" }]);
+lateInfo({ reasoning: { efforts: [{ id: "high" }] } });
+await new Promise(setImmediate);
+assert.deepEqual(partial, snapshot, "late results must not mutate the published catalog");
+const cancelled = new AbortController();
+const pendingCatalog = buildLiveModelCatalog(stalledCatalog, null, cancelled.signal);
+cancelled.abort();
+await assert.rejects(pendingCatalog, { name: "AbortError" });
+const firstAvailable = await resolveEffectiveRoute("translate", {}, {
+  listProviders: () => [{ id: "unavailable" }, { id: "first" }, { id: "second" }],
+  async listModels(provider) {
+    if (provider === "unavailable") throw new Error("offline");
+    if (provider === "first") await new Promise(setImmediate);
+    return [{ id: "text" }];
+  }
+}, null);
+assert.equal(firstAvailable.provider, "first", "startup fallback respects DSH provider order");
 
 // ---- 4. Full Host Plugin + Mock Helper Pipe Streaming + Burn-After-Reading ----
 const helperSentLines = [];
 let mockHelperChild = null;
 let spawnCount = 0;
+let shutdownBarrier = null;
+let failNextSpawn = false;
 
 function createMockChild() {
   spawnCount += 1;
@@ -268,12 +342,22 @@ function createMockChild() {
       const parsed = JSON.parse(line);
       helperSentLines.push(parsed);
       if (parsed.type === "shutdown") {
-        child.killed = true;
-        child.emit("exit", 0);
+        if (shutdownBarrier) shutdownBarrier.then(child.kill);
+        else child.kill();
       }
     }
   });
   mockHelperChild = child;
+  if (failNextSpawn) {
+    failNextSpawn = false;
+    child.pid = undefined;
+    setImmediate(() => {
+      child.emit("error", new Error("fixture spawn failed"));
+      child.emit("close", -1);
+    });
+  } else {
+    setImmediate(() => child.stdout.write(JSON.stringify({ type: "ready", pid: child.pid }) + "\n"));
+  }
   return child;
 }
 
@@ -330,14 +414,12 @@ const mockCtx = {
   }
 };
 
-apply(mockCtx, { spawnHelper: createMockChild });
+apply(mockCtx, { spawnHelper: createMockChild, requestIdleMs: 250 });
 await new Promise((r) => setTimeout(r, 30));
 assert.ok(registeredRoute && registeredRoute.path === "/dsh-select/api");
 assert.ok(mockHelperChild, "Helper process should auto-start when enabled");
 
 // Helper announces ready -> host syncs config AND live models
-mockHelperChild.stdout.write(`${JSON.stringify({ type: "ready", pid: mockHelperChild.pid })}\n`);
-await new Promise((r) => setTimeout(r, 40));
 const readyConfig = helperSentLines.find((m) => m.type === "config");
 const readyModels = helperSentLines.find((m) => m.type === "models");
 assert.ok(readyConfig && readyConfig.actions.length === 3);
@@ -411,6 +493,29 @@ await new Promise((r) => setTimeout(r, 45));
 assert.equal(prepareCallCount, beforeWarmPrep + 1, "run must consume pre-warmed prepareCall handle");
 assert.equal(llmCalls.length, beforeWarmStream + 1);
 
+// A short selection's prepared cap cannot be reused for a longer translation.
+mockHelperChild.stdout.write(JSON.stringify({ type: "warm", textLength: 5 }) + "\n");
+await new Promise(setImmediate);
+const beforeLongRun = prepareCallCount;
+mockHelperChild.stdout.write(JSON.stringify({ type: "run", action: "translate", requestId: "req-long", text: "长".repeat(5000) }) + "\n");
+await new Promise(setImmediate);
+assert.equal(prepareCallCount, beforeLongRun + 1);
+assert.equal(llmCalls.at(-1).maxTokens, undefined);
+
+// Clicking before preparation finishes reuses the same one-shot handle.
+let finishPreparing;
+prepareBarrier = new Promise((resolve) => { finishPreparing = resolve; });
+const beforeEarlyClick = prepareCallCount;
+mockHelperChild.stdout.write(JSON.stringify({ type: "warm", textLength: 300 }) + "\n");
+mockHelperChild.stdout.write(JSON.stringify({ type: "run", action: "translate", requestId: "early-click", text: "x".repeat(300) }) + "\n");
+await new Promise(setImmediate);
+assert.equal(prepareCallCount, beforeEarlyClick + 1, "an early click claims the in-flight warmup");
+finishPreparing();
+prepareBarrier = null;
+await new Promise(setImmediate);
+assert.equal(helperSentLines.at(-1).requestId, "early-click");
+assert.equal(helperSentLines.at(-1).type, "done");
+
 // Native SettingsWindowForm direct updateSettings + preview over stdio (no DSH frontend required)
 mockHelperChild.stdout.write(
   `${JSON.stringify({
@@ -433,6 +538,11 @@ assert.equal(nativeSaved.fontSize, 14);
 assert.equal(nativeSaved.fastMode, false);
 assert.deepEqual(nativeSaved.excludedApps, ["mstsc.exe", "custom.exe"]);
 assert.equal(nativeSaved.actions.optimize.enabled, false);
+const beforeDisabledRun = llmCalls.length;
+mockHelperChild.stdout.write(JSON.stringify({ type: "run", action: "optimize", requestId: "req-disabled", text: "sample" }) + "\n");
+await new Promise(setImmediate);
+assert.equal(llmCalls.length, beforeDisabledRun);
+assert.match(helperSentLines.at(-1).message, /未启用/);
 mockHelperChild.stdout.write(`${JSON.stringify({ type: "preview", action: "explain" })}\n`);
 await new Promise((r) => setTimeout(r, 30));
 assert.equal(helperSentLines.at(-1).type, "preview");
@@ -495,6 +605,15 @@ mockHelperChild.stdout.write(
 await new Promise((r) => setTimeout(r, 40));
 const errMsg = helperSentLines.find((m) => m.requestId === "req-err" && m.type === "error");
 assert.ok(errMsg && errMsg.message.includes("API Key"));
+for (const [ending, expected] of [["stop", /没有返回正文/], ["max-tokens", /上限/], ["aborted", /中止/], ["disconnect", /完成前结束/]]) {
+  const requestId = "req-end-" + ending;
+  mockHelperChild.stdout.write(JSON.stringify({ type: "run", requestId, action: "translate", text: "END_" + ending }) + "\n");
+  await new Promise(setImmediate);
+  const frames = helperSentLines.filter((m) => m.requestId === requestId);
+  assert.equal(frames.at(-1).type, "error");
+  assert.match(frames.at(-1).message, expected);
+  assert.equal(frames.some((m) => m.type === "done"), false);
+}
 
 // Verify mid-stream cancel aborts AbortSignal immediately
 mockHelperChild.stdout.write(
@@ -506,6 +625,13 @@ assert.equal(slowCall.signal.aborted, false);
 mockHelperChild.stdout.write(`${JSON.stringify({ type: "cancel", requestId: "req-cancel" })}\n`);
 await new Promise((r) => setTimeout(r, 40));
 assert.equal(slowCall.signal.aborted, true);
+mockHelperChild.stdout.write(JSON.stringify({ type: "run", requestId: "req-timeout", action: "translate", text: "TRIGGER_SLOW" }) + "\n");
+await new Promise((resolve) => setTimeout(resolve, 330));
+assert.equal(llmCalls.at(-1).signal.aborted, true);
+const timeoutFrames = helperSentLines.filter((m) => m.requestId === "req-timeout");
+assert.deepEqual(timeoutFrames.map((m) => m.type), ["reasoning", "error"]);
+assert.match(timeoutFrames.at(-1).message, /未响应/);
+assert.ok(!helperSentLines.some((m) => m.requestId === "req-cancel" && m.type === "error"));
 
 // ---- 5. HTTP API routes & Auth Fence ----
 async function invokeApi(method, subPath, bodyObj, options = {}) {
@@ -569,6 +695,26 @@ assert.equal(helperSentLines.at(-1).type, "shutdown");
 
 const enableRes = await invokeApi("POST", "/settings", { enabled: true });
 assert.equal(enableRes.data.runtime.helperRunning, true);
+const beforeRestart = mockHelperChild;
+let finishShutdown;
+shutdownBarrier = new Promise((resolve) => { finishShutdown = resolve; });
+const restarting = invokeApi("POST", "/restart", { rebuild: false });
+await new Promise(setImmediate);
+assert.equal(mockHelperChild, beforeRestart, "must await old process exit before taking its mutex");
+const beforeStaleRun = llmCalls.length;
+beforeRestart.stdout.write(JSON.stringify({ type: "run", requestId: "stale", action: "translate", text: "stale" }) + "\n");
+finishShutdown();
+shutdownBarrier = null;
+const newRuntime = (await restarting).data.runtime;
+assert.equal(newRuntime.helperReady, true);
+assert.notEqual(newRuntime.helperPid, beforeRestart.pid);
+assert.equal(llmCalls.length, beforeStaleRun, "old helper cannot start new calls");
+failNextSpawn = true;
+const failedRestart = await invokeApi("POST", "/restart", {});
+assert.equal(failedRestart.status, 503);
+assert.match(failedRestart.data.error, /fixture spawn failed/);
+const recovered = await invokeApi("POST", "/restart", {});
+assert.equal(recovered.data.runtime.helperReady, true);
 
 // ---- 6. Burn-After-Reading Disk Audit ----
 const runtimeDir = getRuntimeDir();
@@ -896,6 +1042,7 @@ assert.equal(latestConfigPush.actionConfigs.optimize.templateId, "custom");
     ]
   };
   const postedSettings = [];
+  let delayedSave = null;
   const windowListeners = {};
   const styleNodes = [];
   let loadedClientDef = null;
@@ -954,6 +1101,7 @@ assert.equal(latestConfigPush.actionConfigs.optimize.templateId, "custom");
       if (url === "/dsh-select/api/settings" && method === "POST") {
         const patch = JSON.parse(init.body || "{}");
         postedSettings.push(patch);
+        if (delayedSave) await delayedSave;
         apiSettings = sanitizeSettings(patch, apiSettings);
         return {
           ok: true,
@@ -1262,6 +1410,25 @@ assert.equal(latestConfigPush.actionConfigs.optimize.templateId, "custom");
   assert.ok(apiSettings.excludedApps.includes("dirty-app.exe"));
   assert.equal(findAll(rootTree, (n) => n.type === "textarea")[0].props.value, "未保存的翻译草稿", "Saving excludedApps must NOT clobber dirty prompt draft");
 
+  // Edit again while a save is in flight; the returned settings must not replace that draft.
+  let unblockSave;
+  delayedSave = new Promise((resolve) => { unblockSave = resolve; });
+  const promptBox = () => findAll(rootTree, (n) => n.type === "textarea")[0];
+  const savePrompt = () => findAll(rootTree, (n) => n.type === "button" && textOf(n).includes("保存提示词"))[0].props.onClick();
+  promptBox().props.onChange({ target: { value: "先提交" } });
+  savePrompt();
+  await new Promise(setImmediate);
+  promptBox().props.onChange({ target: { value: "稍后提交" } });
+  savePrompt();
+  await new Promise(setImmediate);
+  assert.equal(postedSettings.at(-1).actions.translate.prompt, "先提交");
+  promptBox().props.onChange({ target: { value: "仍在编辑" } });
+  unblockSave();
+  delayedSave = null;
+  await new Promise(setImmediate);
+  assert.equal(apiSettings.actions.translate.prompt, "稍后提交");
+  assert.equal(promptBox().props.value, "仍在编辑");
+
   // Single-stop locked model renders muted locked subtitle and non-interactive slider
   apiSettings = sanitizeSettings({ provider: "deepseek-official", model: "hy4flash-free" }, apiSettings);
   for (const fn of windowListeners.focus || []) fn();
@@ -1309,43 +1476,12 @@ const clearedByEmptyEffortRoute = sanitizeSettings({
 });
 assert.equal(clearedByEmptyEffortRoute.actions.explain.reasoningEffort, "");
 
-// 14.3 JS <-> C# parity checks reading native/DshSelect.cs
-const nativeSource = fs.readFileSync(new URL("../native/DshSelect.cs", import.meta.url), "utf8");
-const builtInStart = nativeSource.indexOf("CreateBuiltInTemplates()");
-const builtInEnd = nativeSource.indexOf("public List<PromptTemplateEntry> GetTemplatesForAction", builtInStart);
-assert.ok(builtInStart > 0 && builtInEnd > builtInStart, "CreateBuiltInTemplates block must exist in DshSelect.cs");
-const builtInBlock = nativeSource.slice(builtInStart, builtInEnd);
-const unescapeCSharpStr = (raw) =>
-  raw.replace(/\\n/g, "\n").replace(/\\r/g, "\r").replace(/\\"/g, "\"").replace(/\\\\/g, "\\");
-
-for (const actionId of ["translate", "explain", "optimize"]) {
-  const actMarker = `map["${actionId}"] = new List<PromptTemplateEntry>`;
-  const actIdx = builtInBlock.indexOf(actMarker);
-  assert.ok(actIdx >= 0, `DshSelect.cs missing ${actionId} template list`);
-  const nextActIdx = builtInBlock.indexOf("map[\"", actIdx + actMarker.length);
-  const actSlice = nextActIdx > 0 ? builtInBlock.slice(actIdx, nextActIdx) : builtInBlock.slice(actIdx);
-  const entryRegex = /Id\s*=\s*"([^"]+)",\s*Label\s*=\s*"([^"]+)",\s*Description\s*=\s*"([^"]+)",\s*Prompt\s*=\s*"((?:[^"\\]|\\.)*)"/g;
-  const parsedCsTemplates = [];
-  let match;
-  while ((match = entryRegex.exec(actSlice)) !== null) {
-    parsedCsTemplates.push({
-      id: match[1],
-      labelZh: unescapeCSharpStr(match[2]),
-      descZh: unescapeCSharpStr(match[3]),
-      prompt: unescapeCSharpStr(match[4])
-    });
-  }
-  assert.equal(parsedCsTemplates.length, PROMPT_TEMPLATES[actionId].length, `C# template count mismatch for ${actionId}`);
-  for (let i = 0; i < PROMPT_TEMPLATES[actionId].length; i++) {
-    const jsTpl = PROMPT_TEMPLATES[actionId][i];
-    const csTpl = parsedCsTemplates[i];
-    assert.equal(csTpl.id, jsTpl.id, `C# id mismatch at ${actionId}[${i}]`);
-    assert.equal(csTpl.labelZh, jsTpl.labelZh, `C# labelZh mismatch at ${actionId}/${jsTpl.id}`);
-    assert.equal(csTpl.descZh, jsTpl.descZh, `C# descZh mismatch at ${actionId}/${jsTpl.id}`);
-    assert.equal(csTpl.prompt, jsTpl.prompt, `C# prompt mismatch at ${actionId}/${jsTpl.id}`);
-  }
-}
-
+// 14.3 Native UI and effort aliases across the compiled helper sources.
+const nativeDir = new URL("../native/", import.meta.url);
+const nativeSource = fs.readdirSync(nativeDir).filter((file) => file.endsWith(".cs"))
+  .map((file) => fs.readFileSync(new URL(file, nativeDir), "utf8")).join("\n");
+assert.deepEqual(readyConfig.promptTemplates, PROMPT_TEMPLATES);
+assert.deepEqual(readyConfig.defaultPrompts, DEFAULT_PROMPTS);
 const isDefIdx = nativeSource.indexOf("public static bool IsDefaultEffort(");
 const isDefBody = nativeSource.slice(isDefIdx, nativeSource.indexOf("public static int GetSpeedRank", isDefIdx));
 assert.ok(isDefBody.includes('lid == "model default"') && isDefBody.includes('lid == "跟随模型默认"'), "C# IsDefaultEffort must check lid for model default & 跟随模型默认");
@@ -1378,19 +1514,8 @@ for (const fn of settingsListeners["settings/document-updated"] || []) fn("ui-th
 assert.equal(loadSettings().dshThemeMode, "light");
 assert.equal([...helperSentLines].reverse().find((m) => m.type === "config").dshThemeMode, "light");
 
-// 14.5 Client FALLBACK_TEMPLATES parity, slider pointer glide/drag, alert dismiss, locale/change & prompt save/reset
+// 14.5 Slider gestures, alert dismissal, locale changes and prompt save/reset
 {
-  const fbMatch = clientCode.match(/const FALLBACK_TEMPLATES = (\{[\s\S]*?\n    \});/);
-  assert.ok(fbMatch, "FALLBACK_TEMPLATES must exist in lib/client.js");
-  const fallbackTemplates = vm.runInNewContext(`(${fbMatch[1]})`, {});
-  for (const actionId of ["translate", "explain", "optimize"]) {
-    assert.deepEqual(
-      JSON.parse(JSON.stringify(fallbackTemplates[actionId])),
-      JSON.parse(JSON.stringify(PROMPT_TEMPLATES[actionId])),
-      `FALLBACK_TEMPLATES.${actionId} must match PROMPT_TEMPLATES verbatim`
-    );
-  }
-
   let apiSettings2 = sanitizeSettings({
     provider: "deepseek-official",
     model: "deepseek-reasoner",
@@ -1805,6 +1930,12 @@ assert.equal([...helperSentLines].reverse().find((m) => m.type === "config").dsh
   assert.equal(latestCfgMsg.actionConfigs.translate.customTemplates[0].id, "tpl_wire");
   assert.deepEqual(latestCfgMsg.actionConfigs.translate.hiddenTemplates, ["office"]);
   assert.equal(latestCfgMsg.actionConfigs.translate.templateId, "tpl_wire");
+  const largeTemplates = Array.from({ length: 12 }, (_, i) => ({
+    id: "tpl_long_" + i, label: "长模板 " + i, prompt: "字".repeat(3500)
+  }));
+  const largeSave = await invokeApi("POST", "/settings", { actions: { explain: { customTemplates: largeTemplates } } });
+  assert.equal(largeSave.status, 200);
+  assert.equal(loadSettings().actions.explain.customTemplates.at(-1).prompt.length, 3500);
 
   // 15.4 Native C# & Web client static parity assertions
   assert.equal(nativeSource.includes("DrawLightningIcon"), false, "Native C# must not define or call DrawLightningIcon");
