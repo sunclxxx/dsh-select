@@ -1241,29 +1241,9 @@ namespace DshSelect
                 RebuildActiveEffortStops(false);
                 int refSz = NativeMethods.Scale(22, _scale);
                 _modelRefreshRect = new Rectangle(cardX + cardW - inPad - refSz, contentTop + NativeMethods.Scale(5, _scale), refSz, refSz);
-                _globalModelBtnRect = new Rectangle(cardX + inPad, contentTop + NativeMethods.Scale(29, _scale), innerW, NativeMethods.Scale(30, _scale));
-
-                int readoutY = _globalModelBtnRect.Bottom + NativeMethods.Scale(5, _scale);
-                int readoutH = NativeMethods.Scale(26, _scale);
-                _sliderReadoutRect = new Rectangle(cardX + inPad, readoutY, innerW, readoutH);
-                int c1H;
-                int rowH;
-                if (_effortStops.Count >= 1)
-                {
-                    int trackY = readoutY + readoutH + NativeMethods.Scale(ReasoningSliderPainter.TrackGapDip, _scale);
-                    int trackH = NativeMethods.Scale(ReasoningSliderPainter.TrackHeightDip, _scale);
-                    _sliderTrackRect = new RectangleF(cardX + inPad, trackY, innerW, trackH);
-                    _sliderHitRect = _effortStops.Count >= 2
-                        ? new Rectangle(cardX + inPad, trackY - NativeMethods.Scale(3, _scale), innerW, trackH + NativeMethods.Scale(6, _scale))
-                        : Rectangle.Empty;
-                    c1H = NativeMethods.Scale(129, _scale);
-                    rowH = NativeMethods.Scale(38, _scale);
-                }
-                else
-                {
-                    c1H = NativeMethods.Scale(101, _scale);
-                    rowH = NativeMethods.Scale(39, _scale);
-                }
+                _globalModelBtnRect = LayoutEffortBlock(cardX + inPad, contentTop, innerW);
+                int c1H = ModelCardHeight;
+                int rowH = NativeMethods.Scale(42, _scale);
 
                 // Card 2: 5 rows balanced with bottom hint card
                 int c2Y = contentTop + c1H + NativeMethods.Scale(10, _scale);
@@ -1295,21 +1275,16 @@ namespace DshSelect
                 int row1H = NativeMethods.Scale(37, _scale);
                 _actionEnableSwitchRect = new Rectangle(cardX + cardW - inPad - swW, cardY + (row1H - swH) / 2, swW, swH);
 
-                _actionModelBtnRect = new Rectangle(cardX + inPad, cardY + row1H + NativeMethods.Scale(24, _scale), innerW, NativeMethods.Scale(29, _scale));
-
-                bool showSlider = _effortStops.Count > 0;
-                int yCursor = _actionModelBtnRect.Bottom + NativeMethods.Scale(6, _scale);
-                if (showSlider)
+                int yCursor;
+                if (_effortStops.Count > 0)
                 {
-                    int readoutH = NativeMethods.Scale(26, _scale);
-                    _sliderReadoutRect = new Rectangle(cardX + inPad, yCursor, innerW, readoutH);
-                    int trackY = yCursor + readoutH + NativeMethods.Scale(ReasoningSliderPainter.TrackGapDip, _scale);
-                    int trackH = NativeMethods.Scale(ReasoningSliderPainter.TrackHeightDip, _scale);
-                    _sliderTrackRect = new RectangleF(cardX + inPad, trackY, innerW, trackH);
-                    _sliderHitRect = _effortStops.Count >= 2
-                        ? new Rectangle(cardX + inPad, trackY - NativeMethods.Scale(3, _scale), innerW, trackH + NativeMethods.Scale(6, _scale))
-                        : Rectangle.Empty;
-                    yCursor = trackY + trackH + NativeMethods.Scale(8, _scale);
+                    _actionModelBtnRect = LayoutEffortBlock(cardX + inPad, cardY + row1H, innerW);
+                    yCursor = (int)_sliderTrackRect.Bottom + NativeMethods.Scale(11, _scale);
+                }
+                else
+                {
+                    _actionModelBtnRect = new Rectangle(cardX + inPad, cardY + row1H + NativeMethods.Scale(24, _scale), innerW, NativeMethods.Scale(29, _scale));
+                    yCursor = _actionModelBtnRect.Bottom + NativeMethods.Scale(6, _scale);
                 }
 
                 // 场景模板 header + inline CRUD action buttons + Model-style dropdown selector
@@ -1618,6 +1593,13 @@ namespace DshSelect
                 {
                     Point anc = PointToScreen(new Point(_modelRefreshRect.X + _modelRefreshRect.Width / 2, _modelRefreshRect.Bottom + NativeMethods.Scale(4, _scale)));
                     _miniTip.ShowTip("刷新模型列表", anc, _palette);
+                }
+                else if ((tag == "gmodel" || tag == "amodel") && !_dropdownOpen && Visible && IsHandleCreated)
+                {
+                    var button = tag == "gmodel" ? _globalModelBtnRect : _actionModelBtnRect;
+                    string role = tag == "amodel" ? "单独指定模型" : string.IsNullOrEmpty(_config.Model) ? "跟随 DSH 默认" : "插件默认模型";
+                    var anchor = PointToScreen(new Point(button.Left + button.Width / 2, button.Bottom));
+                    _miniTip.ShowTip(role + " · 点击切换", anchor, _palette);
                 }
                 else if (tag == "slider" && rIdx >= 0 && rIdx < _effortStops.Count && rIdx != GetActiveEffortIndex(_activeTab == 1) && Visible && IsHandleCreated)
                 {
@@ -2257,7 +2239,7 @@ namespace DshSelect
         {
             Color bg = checkedState
                 ? _palette.ActivePillBg
-                : _palette.SliderDotUnfilled;
+                : _palette.SwitchOff;
             if (disabled) bg = Color.FromArgb(120, bg);
             using (var gp = PixelIcons.CreateRoundedRect(rect, rect.Height / 2f))
             using (var br = new SolidBrush(bg))
@@ -2312,7 +2294,26 @@ namespace DshSelect
             DrawCentered(g, text, font, fg, rect, StringAlignment.Center);
         }
 
-        private void DrawEffortSliderBlock(Graphics g, bool forAction)
+        private int ModelCardHeight
+        {
+            get { return (int)(_sliderTrackRect.IsEmpty ? _sliderReadoutRect.Height :
+                _sliderTrackRect.Bottom - _sliderReadoutRect.Top) + NativeMethods.Scale(13, _scale); }
+        }
+
+        private Rectangle LayoutEffortBlock(int x, int y, int width)
+        {
+            _sliderReadoutRect = new Rectangle(x, y, width, NativeMethods.Scale(ReasoningSliderPainter.ReadoutHeightDip, _scale));
+            if (_effortStops.Count > 0)
+            {
+                int top = _sliderReadoutRect.Bottom + NativeMethods.Scale(ReasoningSliderPainter.TrackGapDip, _scale);
+                _sliderTrackRect = new RectangleF(x, top, width, NativeMethods.Scale(ReasoningSliderPainter.TrackHeightDip, _scale));
+                if (_effortStops.Count > 1)
+                    _sliderHitRect = Rectangle.Inflate(Rectangle.Round(_sliderTrackRect), 0, NativeMethods.Scale(3, _scale));
+            }
+            return ReasoningSliderPainter.ModelButton(_sliderReadoutRect, _scale);
+        }
+
+        private void DrawEffortSliderBlock(Graphics g, bool forAction, string model)
         {
             int activeIdx = GetActiveEffortIndex(forAction);
             int hoverIdx = (_hoverTag == "slider") ? _hoverRowIdx : -1;
@@ -2330,7 +2331,8 @@ namespace DshSelect
                 animX,
                 _palette,
                 _scale,
-                press
+                press, model, _hoverTag == (forAction ? "amodel" : "gmodel"),
+                _dropdownOpen && _dropdownKind == (forAction ? 1 : 0)
             );
         }
 
@@ -2413,13 +2415,9 @@ namespace DshSelect
                 if (_activeTab == 0)
                 {
                     // Model and optional reasoning effort
-                    int c1H = _effortStops.Count > 0 ? NativeMethods.Scale(129, _scale) : NativeMethods.Scale(101, _scale);
+                    int c1H = ModelCardHeight;
                     var c1 = new Rectangle(cardX, contentTop, cardW, c1H);
                     DrawCard(g, c1);
-
-                    DrawCentered(g, "默认模型", labelFont, _palette.TextMuted,
-                        new RectangleF(cardX + inPad, _modelRefreshRect.Y, NativeMethods.Scale(120, _scale), _modelRefreshRect.Height),
-                        StringAlignment.Near);
 
                     if (_hoverTag == "refresh")
                     {
@@ -2435,18 +2433,17 @@ namespace DshSelect
                     if (string.IsNullOrEmpty(_config.Provider) || string.IsNullOrEmpty(_config.Model))
                     {
                         string defName = gFound != null ? gFound.Name : _catalog.ResolveDisplayName(_catalog.DefaultProvider, _catalog.DefaultModel);
-                        gDisplay = !string.IsNullOrEmpty(defName) ? "跟随 DSH 默认 · " + defName : "跟随 DSH 默认模型";
+                        gDisplay = !string.IsNullOrEmpty(defName) ? defName : "跟随 DSH 默认模型";
                     }
                     else
                     {
                         gDisplay = gFound != null ? gFound.Name : _config.Model;
                     }
-                    DrawModelButton(g, _globalModelBtnRect, gDisplay, _hoverTag == "gmodel", _dropdownOpen && _dropdownKind == 0, rowFont);
-                    DrawEffortSliderBlock(g, false);
+                    DrawEffortSliderBlock(g, false, gDisplay);
 
                     // Card 2: Trigger, Target, Font, Switches
                     int c2Y = contentTop + c1H + NativeMethods.Scale(10, _scale);
-                    int rowH = _effortStops.Count > 0 ? NativeMethods.Scale(38, _scale) : NativeMethods.Scale(39, _scale);
+                    int rowH = NativeMethods.Scale(42, _scale);
                     var c2 = new Rectangle(cardX, c2Y, cardW, rowH * 5);
                     DrawCard(g, c2);
 
@@ -2504,21 +2501,20 @@ namespace DshSelect
                     DrawToggleSwitch(g, _actionEnableSwitchRect, entry.Enabled, lockDisable);
                     g.DrawLine(sepPen, cardX + inPad, cardY + row1H, cardX + cardW - inPad, cardY + row1H);
 
-                    DrawCentered(g, "单独指定模型", labelFont, _palette.TextMuted,
-                        new RectangleF(cardX + inPad, cardY + row1H, cardW - inPad * 2, NativeMethods.Scale(26, _scale)),
-                        StringAlignment.Near);
-
                     string aDisplay = "使用全局默认模型";
                     if (!string.IsNullOrEmpty(entry.Provider) && !string.IsNullOrEmpty(entry.Model))
                     {
                         var found = _catalog.FindModel(entry.Provider, entry.Model);
                         aDisplay = found != null ? found.Name : entry.Model;
                     }
-                    DrawModelButton(g, _actionModelBtnRect, aDisplay, _hoverTag == "amodel", _dropdownOpen && _dropdownKind == 1, rowFont);
-
                     if (_effortStops.Count > 0)
+                        DrawEffortSliderBlock(g, true, aDisplay);
+                    else
                     {
-                        DrawEffortSliderBlock(g, true);
+                        DrawCentered(g, "单独指定模型", labelFont, _palette.TextMuted,
+                            new RectangleF(cardX + inPad, cardY + row1H, cardW - inPad * 2, NativeMethods.Scale(26, _scale)),
+                            StringAlignment.Near);
+                        DrawModelButton(g, _actionModelBtnRect, aDisplay, _hoverTag == "amodel", _dropdownOpen && _dropdownKind == 1, rowFont);
                     }
 
                     // 场景模板 header + inline Add / Edit / Delete buttons + Model-style dropdown

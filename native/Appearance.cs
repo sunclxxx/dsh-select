@@ -32,8 +32,7 @@ namespace DshSelect
         public readonly Color TooltipFg;
         public readonly Color Accent;
         public readonly Color AccentTrackFill;
-        public readonly Color SliderTrackBg;
-        public readonly Color SliderDotUnfilled;
+        public readonly Color SwitchOff;
         public readonly Color AccentSoft;
 
         public ThemePalette(bool dark)
@@ -49,8 +48,7 @@ namespace DshSelect
             TextPrimary = dark ? Gray(245) : Gray(24);
             TextSecondary = dark ? Gray(212) : Gray(60);
             TextMuted = dark ? Gray(174) : Gray(101);
-            SliderTrackBg = dark ? Gray(76) : Gray(224);
-            SliderDotUnfilled = dark ? Gray(142) : Gray(148);
+            SwitchOff = dark ? Gray(142) : Gray(148);
             Accent = TextPrimary;
             AccentSoft = dark ? Gray(52) : Gray(241);
             AccentTrackFill = ActivePillBg;

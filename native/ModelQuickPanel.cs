@@ -441,19 +441,12 @@ namespace DshSelect
         {
             _scale = NativeMethods.GetDpiScale(IsHandleCreated ? Handle : IntPtr.Zero);
             int pad = NativeMethods.Scale(12, _scale);
-            int width = NativeMethods.Scale(286, _scale);
-            int y = NativeMethods.Scale(7, _scale);
-
-            // Top row: Label "模型" + top-right gear settings button
-            int headerH = NativeMethods.Scale(24, _scale);
-            int gearBtnSz = NativeMethods.Scale(24, _scale);
-            _settingsBtnRect = new Rectangle(width - pad - gearBtnSz, y, gearBtnSz, gearBtnSz);
-            y += headerH + NativeMethods.Scale(4, _scale);
-
-            // Model selector button
-            int btnH = NativeMethods.Scale(31, _scale);
-            _modelBtnRect = new Rectangle(pad, y, width - pad * 2, btnH);
-            y += btnH + NativeMethods.Scale(6, _scale);
+            int width = NativeMethods.Scale(254, _scale);
+            int gearBtnSz = NativeMethods.Scale(22, _scale);
+            _settingsBtnRect = new Rectangle(width - pad - gearBtnSz, NativeMethods.Scale(4, _scale), gearBtnSz, gearBtnSz);
+            _sliderReadoutRect = new Rectangle(pad, 0, width - pad * 2, NativeMethods.Scale(ReasoningSliderPainter.ReadoutHeightDip, _scale));
+            _modelBtnRect = ReasoningSliderPainter.ModelButton(_sliderReadoutRect, _scale);
+            int y = _sliderReadoutRect.Bottom;
 
             // Optional inline scrollable model list
             if (_modelListOpen)
@@ -461,21 +454,13 @@ namespace DshSelect
                 int rowH = NativeMethods.Scale(28, _scale);
                 int maxVisibleRows = Math.Min(6, Math.Max(1, _listRows.Count));
                 int listH = maxVisibleRows * rowH + NativeMethods.Scale(6, _scale);
+                y += NativeMethods.Scale(4, _scale);
                 _listViewportRect = new Rectangle(pad, y, width - pad * 2, listH);
                 int maxScroll = Math.Max(0, _listRows.Count * rowH - (listH - NativeMethods.Scale(6, _scale)));
                 if (_listScrollOffset > maxScroll) _listScrollOffset = maxScroll;
-                y += listH + NativeMethods.Scale(6, _scale);
+                y += listH;
             }
-            else
-            {
-                _listViewportRect = Rectangle.Empty;
-                y += NativeMethods.Scale(6, _scale);
-            }
-
-            // Section 2: Reasoning effort
-            int readoutH = NativeMethods.Scale(ReasoningSliderPainter.ReadoutHeightDip, _scale);
-            _sliderReadoutRect = new Rectangle(pad, y, width - pad * 2, readoutH);
-            y += readoutH;
+            else _listViewportRect = Rectangle.Empty;
 
             if (_effortChips.Count >= 1)
             {
@@ -634,6 +619,12 @@ namespace DshSelect
                         _settingsBtnRect.Bottom + NativeMethods.Scale(4, _scale)
                     ));
                     _miniTip.ShowTip("设置", tipAnchor, _palette);
+                }
+                else if (nextKind == 1 && !_modelListOpen && Visible && IsHandleCreated)
+                {
+                    string route = string.IsNullOrEmpty(_selModel) ? "跟随 DSH 默认" : "当前模型";
+                    var anchor = PointToScreen(new Point(_modelBtnRect.Left + _modelBtnRect.Width / 2, _modelBtnRect.Bottom));
+                    _miniTip.ShowTip(route + " · 点击切换", anchor, _palette);
                 }
                 else if (nextKind == 3 && nextIdx >= 0 && nextIdx < _effortChips.Count && nextIdx != GetActiveEffortIndex() && Visible && IsHandleCreated)
                 {
@@ -813,15 +804,9 @@ namespace DshSelect
             }
 
             int pad = NativeMethods.Scale(12, _scale);
-            using (var labelFont = new Font(NativeMethods.UiFontName, 13f * _scale, FontStyle.Bold, GraphicsUnit.Pixel))
             using (var itemFont = new Font(NativeMethods.UiFontName, 12f * _scale, FontStyle.Regular, GraphicsUnit.Pixel))
             using (var subFont = new Font(NativeMethods.UiFontName, 11.5f * _scale, FontStyle.Regular, GraphicsUnit.Pixel))
             {
-                // Section 1: 模型 + right-aligned native settings button (gear)
-                DrawCenteredString(g, "模型设置", labelFont, _palette.TextPrimary,
-                    new RectangleF(pad, _settingsBtnRect.Y, _settingsBtnRect.X - pad - NativeMethods.Scale(6, _scale), _settingsBtnRect.Height),
-                    StringAlignment.Near);
-
                 bool gearHover = (_hoverKind == 5);
                 if (gearHover)
                 {
@@ -840,44 +825,10 @@ namespace DshSelect
                 );
                 PixelIcons.DrawSettings(g, gearIconRect, gearHover ? _palette.Accent : _palette.PixelMuted);
 
-                // Model selector button
-                using (var gp = PixelIcons.CreateRoundedRect(_modelBtnRect, 7f * _scale))
-                using (var bg = new SolidBrush(_hoverKind == 1 ? _palette.HoverBg : _palette.SurfaceSubtle))
-                using (var pen = new Pen(_modelListOpen ? _palette.Accent : _palette.Border, 1f))
-                {
-                    g.FillPath(bg, gp);
-                    g.DrawPath(pen, gp);
-                }
-
-                string modelDisplay;
                 var effectiveModel = ResolveEffectiveCatalogModel();
-                if (string.IsNullOrEmpty(_selProvider) || string.IsNullOrEmpty(_selModel))
-                {
-                    modelDisplay = !string.IsNullOrEmpty(_catalog.DefaultModel)
-                        ? "跟随默认 · " + (effectiveModel != null ? effectiveModel.Name : _catalog.DefaultModel)
-                        : "跟随 DSH 默认模型";
-                }
-                else
-                {
-                    modelDisplay = effectiveModel != null ? effectiveModel.Name : _selModel;
-                }
-
-                var modelTextRect = new RectangleF(
-                    _modelBtnRect.X + NativeMethods.Scale(10, _scale),
-                    _modelBtnRect.Y,
-                    _modelBtnRect.Width - NativeMethods.Scale(32, _scale),
-                    _modelBtnRect.Height
-                );
-                DrawCenteredString(g, modelDisplay, itemFont, _palette.TextPrimary, modelTextRect, StringAlignment.Near);
-
-                int chevSz = NativeMethods.Scale(16, _scale);
-                var chevRect = new Rectangle(
-                    _modelBtnRect.Right - chevSz - NativeMethods.Scale(9, _scale),
-                    _modelBtnRect.Y + (_modelBtnRect.Height - chevSz) / 2,
-                    chevSz,
-                    chevSz
-                );
-                PixelIcons.DrawChevronDown(g, chevRect, _palette.PixelInk);
+                string modelDisplay = effectiveModel != null ? effectiveModel.Name : _selModel;
+                if (string.IsNullOrEmpty(modelDisplay)) modelDisplay = string.IsNullOrEmpty(_catalog.DefaultModel)
+                    ? "跟随 DSH 默认模型" : _catalog.DefaultModel;
 
                 // Inline scrollable model list
                 if (_modelListOpen && !_listViewportRect.IsEmpty)
@@ -978,7 +929,7 @@ namespace DshSelect
                     }
                 }
 
-                // Section 2: Clean Discrete Capsule Pill Reasoning Slider (spring glide + magnetic drag)
+                // One shared model picker and effort slider.
                 int activeIdx = GetActiveEffortIndex();
                 int hoverStopIdx = (_hoverKind == 3) ? _hoverIndex : -1;
                 float animX = (_draggingSlider || (_sliderAnimTimer != null && _sliderAnimTimer.Enabled)) ? _sliderAnimX : -1f;
@@ -993,7 +944,7 @@ namespace DshSelect
                     animX,
                     _palette,
                     _scale,
-                    _sliderPressAnim
+                    _sliderPressAnim, modelDisplay, _hoverKind == 1, _modelListOpen
                 );
 
                 // Hairline separator above footer

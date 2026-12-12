@@ -886,7 +886,7 @@ namespace DshSelect
             if (lower == "medium" || lower == "med" || lower == "normal") return "中";
             if (lower == "high") return "高";
             if (lower == "xhigh") return "极高";
-            if (lower == "max") return "最高";
+            if (lower == "max") return "Max";
             return string.IsNullOrWhiteSpace(fallbackName) ? (id ?? "") : fallbackName;
         }
     }

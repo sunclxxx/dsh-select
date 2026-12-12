@@ -93,11 +93,11 @@ namespace DshSelect
                     tb.HideAndWipe();
                 }
 
-                // 2. Quick model/effort drawer (no "默认", pixel gear top-right, 图3 6-stop slider + open dropdown + locked 1-stop model)
+                // 2. Model and effort control with six stops, model list and single fixed tier.
                 using (var drawer = new ModelQuickPanelForm(pal, sampleCatalog, () => { }, (a, b, c) => { }, () => { }, o => { }))
                 {
                     drawer.SyncFromHost(cfg, sampleCatalog, pal);
-                    drawer.SetEffortForPreview(dark ? "xhigh" : "off");
+                    drawer.SetEffortForPreview("xhigh");
                     using (var bmp = new Bitmap(drawer.Width, drawer.Height, PixelFormat.Format32bppRgb))
                     using (var g = Graphics.FromImage(bmp))
                     {
@@ -106,6 +106,7 @@ namespace DshSelect
                     }
                     if (!dark)
                     {
+                        drawer.SetEffortForPreview("off");
                         drawer.SetModelListOpenForPreview(true);
                         using (var bmp = new Bitmap(drawer.Width, drawer.Height, PixelFormat.Format32bppRgb))
                         using (var g = Graphics.FromImage(bmp))

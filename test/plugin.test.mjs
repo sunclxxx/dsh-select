@@ -1290,21 +1290,23 @@ assert.equal(latestConfigPush.actionConfigs.optimize.templateId, "custom");
   rerender();
 
   const css = styleNodes.find((node) => node.id === "dsh-select-settings-style").textContent;
-  const colors = Array.from(css.matchAll(/#([a-f0-9]{2})([a-f0-9]{2})([a-f0-9]{2})(?:[a-f0-9]{2})?\b/gi));
-  assert.ok(colors.length > 0 && colors.every(([, r, g, b]) => r === g && g === b), "neutral settings palette");
+  const colors = Array.from(css.replace(/^\s*--dsel-slider-[^;]+;/gm, "").matchAll(/#([a-f0-9]{2})([a-f0-9]{2})([a-f0-9]{2})(?:[a-f0-9]{2})?\b/gi));
+  assert.ok(colors.length > 0 && colors.every(([, r, g, b]) => r === g && g === b), "neutral palette outside the effort slider");
   const chooser = findAll(rootTree, n => n.props?.className?.includes("dsel-model"))[0];
   assert.ok(findAll(chooser, n => n.type === "option" && n.props.title === "deepseek-reasoner")
     .some(n => textOf(n) === "DeepSeek Reasoner"), "model ID available without repeating the name");
 
-  // Verify ReasoningEffortSlider renders without "默认", omits lightning icon, and omits left fill at idx === 0 ("off")
+  // The centered model picker is part of the effort slider. The leftmost stop has no fill.
   const sliders = findAll(rootTree, (n) => n.props?.role === "slider");
   assert.equal(sliders.length, 1);
   assert.equal(sliders[0].props["aria-valuenow"], 0);
   assert.equal(sliders[0].props["aria-valuemax"], 2);
   assert.equal(sliders[0].props["aria-valuetext"], "关闭");
-  assert.equal(findAll(rootTree, (n) => n.props?.className?.includes("dsel-effort-spark")).length, 0, "Lightning icon must be removed from slider");
   const sliderWraps = findAll(rootTree, (n) => n.props?.className?.includes("dsel-effort-slider"));
-  assert.equal(findAll(sliderWraps[0], (n) => n.type === "svg").length, 0, "Slider header must not render any SVG lightning icon");
+  assert.equal(findAll(sliderWraps[0], n => n.type === "svg").length, 0, "no fast mode icon in the effort header");
+  assert.equal(findAll(sliderWraps[0], n => n.type === "select")[0], chooser, "model name still opens the real selector");
+  assert.match(css, /--dsel-slider-fill: #0285ff/);
+  assert.match(css, /\.dsel-effort-thumb \{[^}]*width: 26px;[^}]*height: 26px;/);
   assert.equal(findAll(sliders[0], (n) => n.props?.className?.includes("dsel-effort-fill")).length, 0, "idx=0 must skip left fill");
   assert.equal(findAll(sliders[0], (n) => n.props?.className?.includes("dsel-effort-dot")).length, 2, "active stop dot must be omitted");
 
@@ -1837,6 +1839,15 @@ assert.equal([...helperSentLines].reverse().find((m) => m.type === "config").dsh
   assert.equal(apiSettings2.reasoningEffort, "low");
   assert.equal(findAll2(tree2, (n) => n.props?.className === "dsel-effort-tooltip").length, 0, "pointerup must clear hoverIdx tooltip");
 
+  // A canceled gesture should not write a new setting.
+  const cancelTrack = findAll2(tree2, n => n.props?.role === "slider")[0];
+  cancelTrack.props.onPointerDown({ button: 0, pointerId: 5, clientX: 140, preventDefault() {} });
+  for (const fn of winListeners2.pointermove || []) fn({ pointerId: 5, clientX: 267 });
+  for (const fn of winListeners2.pointercancel || []) fn({ pointerId: 5 });
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(apiSettings2.reasoningEffort, "low");
+  assert.equal(findAll2(tree2, n => n.props?.className?.includes("dsel-effort-dragging")).length, 0);
+
   // Error banner renders role="alert" + dismiss button
   failNextSettingsPost = true;
   findAll2(tree2, (n) => n.props?.role === "slider")[0].props.onKeyDown({ key: "ArrowRight", preventDefault() {} });
@@ -2006,9 +2017,6 @@ assert.equal([...helperSentLines].reverse().find((m) => m.type === "config").dsh
   assert.equal(loadSettings().actions.explain.customTemplates.at(-1).prompt.length, 3500);
 
   // 15.4 Native C# & Web client static parity assertions
-  assert.equal(nativeSource.includes("DrawLightningIcon"), false, "Native C# must not define or call DrawLightningIcon");
-  assert.equal(clientCode.includes("SparkIcon"), false, "Web client must not define or render SparkIcon");
-  assert.equal(clientCode.includes("dsel-effort-spark"), false, "Web client must not include dsel-effort-spark class");
   assert.ok(nativeSource.includes("ComputeMagneticDragX("), "Native slider must use magnetic drag helper");
   assert.ok(nativeSource.includes("StepSpring("), "Native slider must use damped spring helper");
   assert.ok(nativeSource.includes("RebuildTemplateDropdownRows("), "Native settings must use grouped template dropdown");

@@ -42,6 +42,11 @@ namespace DshSelect
                     CheckSteadyPreview();
                     return 0;
                 }
+                if (args.Length == 1 && args[0] == "slider")
+                {
+                    CheckReasoningSlider();
+                    return 0;
+                }
                 if (args.Length == 1 && args[0] == "menus")
                 {
                     CheckMenus();
@@ -297,6 +302,55 @@ namespace DshSelect
             finally { NativeMethods.CloseClipboard(); }
             Check(!ClipboardHelper.TrySnapshot(owner, new List<ClipboardHelper.ClipSlot>(), out sequence), "skip unsupported format");
             Check(NativeMethods.IsClipboardFormatAvailable(privateFormat), "private format survived");
+        }
+
+        private static void CheckReasoningSlider()
+        {
+            var stops = new[] { "off", "low", "medium", "high", "xhigh", "max" }
+                .Select(id => new SliderStopItem { Id = id, Label = EffortLabels.Format(id, id) }).ToList();
+            foreach (float scale in new[] { 1f, 1.25f, 1.5f, 2f })
+            {
+                var header = Rectangle.Round(new RectangleF(6 * scale, 0, 230 * scale, 44 * scale));
+                var track = new RectangleF(6 * scale, 55 * scale, 230 * scale, 24 * scale);
+                Check(ReasoningSliderPainter.ModelButton(header, scale).Bottom < track.Top, "model picker stays above track");
+                foreach (int count in new[] { 2, 3, 6, 8 })
+                {
+                    for (int i = 0; i < count; ++i)
+                    {
+                        float x = ReasoningSliderPainter.GetStopX(track, count, i);
+                        Check(ReasoningSliderPainter.MapClientXToStop(track, count, (int)Math.Round(x)) == i, "stop hit testing");
+                    }
+                    float previous = ReasoningSliderPainter.ComputeMagneticDragX(track, count, -10);
+                    for (int x = 0; x <= track.Right + 10; ++x)
+                    {
+                        float next = ReasoningSliderPainter.ComputeMagneticDragX(track, count, x);
+                        Check(next >= previous && next - previous < 1.5f, "drag cannot jump between steps");
+                        previous = next;
+                    }
+                    Check(Math.Abs(previous - 223 * scale) < 0.01f, "thumb stops 13 dip from right end");
+                }
+                foreach (bool dark in new[] { false, true })
+                using (var bmp = new Bitmap((int)(245 * scale), (int)(86 * scale)))
+                using (var g = Graphics.FromImage(bmp))
+                {
+                    var theme = new ThemePalette(dark);
+                    g.Clear(theme.Surface);
+                    ReasoningSliderPainter.Draw(g, header, track, stops, 4, -1, false, -1, theme, scale, 0, "Test model", false, false);
+                    for (int left = 0; left < 23 * scale; ++left)
+                        for (int top = 0; top < 22 * scale; ++top)
+                            Check(bmp.GetPixel(left, top).ToArgb() == theme.Surface.ToArgb(), "no speed control in the effort header");
+                    int y = (int)(67 * scale);
+                    var blue = Color.FromArgb(2, 133, 255).ToArgb();
+                    Check(bmp.GetPixel((int)(45 * scale), y).ToArgb() == blue, "filled track color");
+                    Check(bmp.GetPixel((int)(182 * scale), y).ToArgb() == Color.White.ToArgb(), "white thumb at fifth stop");
+                    Check(bmp.GetPixel((int)(211 * scale), y).ToArgb() != blue, "unfilled tail");
+                    Check(bmp.GetPixel((int)(60 * scale), y).ToArgb() != blue, "filled stop dot");
+                    Check(bmp.GetPixel((int)(45 * scale), (int)(57 * scale)).ToArgb() == blue, "24 dip capsule");
+                    g.Clear(theme.Surface);
+                    ReasoningSliderPainter.Draw(g, header, track, stops.Take(1).ToList(), 0, -1, false, -1, theme, scale, 0, "Fixed", false, false);
+                    Check(bmp.GetPixel((int)(19 * scale), y).ToArgb() == Color.White.ToArgb(), "fixed off stays at the left");
+                }
+            }
         }
 
         private static void CheckMenus()

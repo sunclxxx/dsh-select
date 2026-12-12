@@ -387,33 +387,33 @@ namespace DshSelect
     internal static class ReasoningSliderPainter
     {
         public const int TrackHeightDip = 24;
-        public const int ReadoutHeightDip = 26;
-        public const int TrackGapDip = 2;
+        public const int ReadoutHeightDip = 44;
+        public const int TrackGapDip = 11;
+        private const float ThumbRadiusDip = 13f;
+
+        private static float Inset(RectangleF track)
+        {
+            return Math.Min(track.Width / 2f, track.Height * ThumbRadiusDip / TrackHeightDip);
+        }
+
+        private static float PointerFraction(RectangleF track, int clientX)
+        {
+            float pad = Inset(track);
+            float span = track.Width - 2 * pad;
+            return span <= 0 ? 0 : Math.Max(0, Math.Min(1, (clientX - track.Left - pad) / span));
+        }
 
         public static float GetStopX(RectangleF trackRect, int count, int index)
         {
-            float r = trackRect.Height / 2f;
-            float minX = trackRect.X + r;
-            float maxX = trackRect.Right - r;
-            if (count <= 1) return minX;
-            float span = Math.Max(1f, maxX - minX);
-            return minX + ((float)index / (count - 1)) * span;
+            float pad = Inset(trackRect);
+            float fraction = count <= 1 ? 0 : Math.Max(0, Math.Min(count - 1, index)) / (float)(count - 1);
+            return trackRect.Left + pad + fraction * (trackRect.Width - 2 * pad);
         }
 
         public static int MapClientXToStop(RectangleF trackRect, int count, int clientX)
         {
-            if (count <= 1 || trackRect.Width <= 1f) return 0;
-            float r = trackRect.Height / 2f;
-            float minX = trackRect.X + r;
-            float maxX = trackRect.Right - r;
-            float span = Math.Max(1f, maxX - minX);
-            float ratio = (clientX - minX) / span;
-            if (ratio < 0f) ratio = 0f;
-            if (ratio > 1f) ratio = 1f;
-            int idx = (int)Math.Round(ratio * (count - 1));
-            if (idx < 0) idx = 0;
-            if (idx >= count) idx = count - 1;
-            return idx;
+            if (count <= 1) return 0;
+            return (int)Math.Round(PointerFraction(trackRect, clientX) * (count - 1), MidpointRounding.AwayFromZero);
         }
 
         public static Point GetStopTipAnchorClient(RectangleF trackRect, int count, int index, float scale)
@@ -428,22 +428,12 @@ namespace DshSelect
         /// </summary>
         public static float ComputeMagneticDragX(RectangleF trackRect, int count, int clientX)
         {
-            float r = trackRect.Height / 2f;
-            float minX = trackRect.X + r;
-            float maxX = trackRect.Right - r;
-            if (count <= 1 || maxX <= minX) return minX;
-            float span = maxX - minX;
-            float rawRel = (clientX - minX) / span;
-            if (rawRel < 0f) rawRel = 0f;
-            if (rawRel > 1f) rawRel = 1f;
-            float pos = rawRel * (count - 1);
-            float nearest = (float)Math.Round(pos);
-            float delta = pos - nearest; // [-0.5, 0.5]
-            float pulled = pos - 0.24f * (float)Math.Sin(delta * Math.PI);
-            float rel = pulled / (count - 1);
-            if (rel < 0f) rel = 0f;
-            if (rel > 1f) rel = 1f;
-            return minX + rel * span;
+            float start = GetStopX(trackRect, count, 0);
+            if (count <= 1) return start;
+            float pos = PointerFraction(trackRect, clientX) * (count - 1);
+            // One full period per stop keeps motion continuous at the midpoint.
+            float pulled = pos - 0.06f * (float)Math.Sin(pos * 2 * Math.PI);
+            return start + (GetStopX(trackRect, count, count - 1) - start) * (pulled / (count - 1));
         }
 
         /// <summary>
@@ -522,69 +512,96 @@ namespace DshSelect
                 sf.Alignment = StringAlignment.Center;
                 sf.LineAlignment = StringAlignment.Center;
                 sf.Trimming = StringTrimming.EllipsisCharacter;
-                g.DrawString(text ?? "", font, br, new RectangleF(rect.X, rect.Y + 0.5f * scale, rect.Width, rect.Height), sf);
+                g.DrawString(text ?? "", font, br, new RectangleF(rect.X, rect.Y - 0.5f * scale, rect.Width, rect.Height), sf);
+            }
+        }
+
+        public static Rectangle ModelButton(Rectangle header, float scale)
+        {
+            int top = header.Top + NativeMethods.Scale(23, scale);
+            return Rectangle.FromLTRB(header.Left, top, header.Right, header.Bottom);
+        }
+
+        private static void DrawHeader(Graphics g, Rectangle header, string tier, string model, bool locked,
+            bool modelHover, bool modelOpen, ThemePalette palette, float scale)
+        {
+            var ink = locked ? palette.TextMuted : palette.Dark ? Color.FromArgb(126, 194, 255) : Color.FromArgb(0, 79, 153);
+            var muted = palette.Dark ? palette.TextMuted : Color.FromArgb(106, 107, 109);
+            using (var titleFont = new Font("Segoe UI Semibold", 14 * scale, GraphicsUnit.Pixel))
+            using (var modelFont = new Font("Segoe UI", 12 * scale, GraphicsUnit.Pixel))
+            {
+                var title = new RectangleF(header.X + 26 * scale, header.Y + 4 * scale, header.Width - 52 * scale, 21 * scale);
+                DrawCenteredText(g, tier, titleFont, ink, title, scale);
+                var button = ModelButton(header, scale);
+                float width = Math.Min(button.Width - 24 * scale, g.MeasureString(model, modelFont, int.MaxValue, StringFormat.GenericTypographic).Width + 2 * scale);
+                float x = button.Left + (button.Width - width) / 2;
+                var text = new RectangleF(x, button.Top, width, button.Height);
+                if (modelHover || modelOpen)
+                    PixelIcons.Box(g, new RectangleF(x - 6 * scale, button.Top, width + 22 * scale, button.Height), 6 * scale, palette.HoverBg, Color.Empty);
+                DrawCenteredText(g, model, modelFont, modelHover ? palette.TextPrimary : muted, text, scale);
+                int size = NativeMethods.Scale(11, scale);
+                var arrow = new Rectangle((int)Math.Round(text.Right - scale), button.Top + (button.Height - size) / 2 - (int)scale, size, size);
+                if (modelOpen) PixelIcons.DrawChevronDown(g, arrow, muted);
+                else PixelIcons.DrawChevronRight(g, arrow, Color.FromArgb(155, muted));
             }
         }
 
         public static void Draw(
-            Graphics g,
-            Rectangle readoutRect,
-            RectangleF trackRect,
-            IList<SliderStopItem> stops,
-            int activeIdx,
-            int hoverIdx,
-            bool dragging,
-            float animThumbX,
-            ThemePalette palette,
-            float scale,
-            float pressAmount = 0f)
+            Graphics g, Rectangle readoutRect, RectangleF trackRect, IList<SliderStopItem> stops,
+            int activeIdx, int hoverIdx, bool dragging, float animThumbX, ThemePalette palette,
+            float scale, float pressAmount, string model, bool modelHover, bool modelOpen)
         {
-            int count = stops != null ? stops.Count : 0;
+            int count = stops.Count;
             bool locked = count <= 1;
             activeIdx = Math.Max(0, Math.Min(count - 1, activeIdx));
             string tier = count == 0 ? "不支持调节" : (locked ? "固定 · " : "") + stops[activeIdx].Label;
-            using (var label = new Font(NativeMethods.UiFontName, 12.5f * scale, FontStyle.Regular, GraphicsUnit.Pixel))
-            using (var value = new Font(NativeMethods.UiFontName, 11.5f * scale, FontStyle.Bold, GraphicsUnit.Pixel))
-            using (var ink = new SolidBrush(palette.TextPrimary))
-            using (var sf = new StringFormat { LineAlignment = StringAlignment.Center })
-            {
-                g.DrawString("思考强度", label, ink, readoutRect, sf);
-                float width = Math.Min(readoutRect.Width / 2f, g.MeasureString(tier, value).Width + 18 * scale);
-                var tag = new RectangleF(readoutRect.Right - width, readoutRect.Y + readoutRect.Height / 2f - 10 * scale, width, 20 * scale);
-                PixelIcons.Box(g, tag, 7 * scale, locked ? palette.HoverBg : palette.AccentSoft, Color.Empty);
-                DrawCenteredText(g, tier, value, locked ? palette.TextSecondary : palette.Accent, tag, scale);
-            }
+            DrawHeader(g, readoutRect, tier, model, locked, modelHover, modelOpen, palette, scale);
             if (trackRect.IsEmpty || count == 0) return;
 
-            // Preserve the full drag target even though the visible rail is slim.
-            float y = trackRect.Y + trackRect.Height / 2f;
-            float x0 = trackRect.Left + trackRect.Height / 2f, x1 = trackRect.Right - trackRect.Height / 2f;
+            float x0 = GetStopX(trackRect, 2, 0), x1 = GetStopX(trackRect, 2, 1);
             float x = locked ? (EffortLabels.IsOffLike(stops[0].Id) ? x0 : x1)
                 : animThumbX >= 0 ? Math.Max(x0, Math.Min(x1, animThumbX)) : GetStopX(trackRect, count, activeIdx);
-            Color accent = locked ? palette.SliderDotUnfilled : palette.AccentTrackFill;
-            using (var rail = new Pen(palette.SliderTrackBg, 3 * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            if (animThumbX < 0) x = (float)Math.Round(x);
+            float y = trackRect.Top + trackRect.Height / 2;
+            var state = g.Save();
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            var rail = palette.Dark ? Color.FromArgb(66, 66, 68) : Color.FromArgb(233, 233, 233);
+            var emptyDot = palette.Dark ? Color.FromArgb(137, 137, 140) : Color.FromArgb(181, 182, 183);
+            var fill = locked ? emptyDot : Color.FromArgb(2, 133, 255);
+            using (var capsule = PixelIcons.CreateRoundedRect(trackRect, trackRect.Height / 2))
+            using (var background = new SolidBrush(rail))
+            using (var edge = new SolidBrush(palette.Dark ? palette.Border : Color.FromArgb(225, 225, 225)))
+            using (var inner = PixelIcons.CreateRoundedRect(RectangleF.Inflate(trackRect, -scale, -scale), trackRect.Height / 2))
             {
-                g.DrawLine(rail, x0, y, x1, y);
-                rail.Color = accent;
-                if (x > x0) g.DrawLine(rail, x0, y, x, y);
+                g.FillPath(edge, capsule);
+                g.FillPath(background, inner);
+                if (x > x0)
+                {
+                    var clip = g.Save();
+                    g.SetClip(new RectangleF(trackRect.X, trackRect.Y, x - trackRect.X, trackRect.Height), CombineMode.Intersect);
+                    using (var color = new SolidBrush(fill)) g.FillPath(color, capsule);
+                    g.Restore(clip);
+                }
             }
             for (int i = 0; i < count && !locked; ++i)
             {
-                float at = GetStopX(trackRect, count, i);
-                float size = (i == hoverIdx ? 3.75f : 2.5f) * scale;
-                using (var brush = new SolidBrush(at <= x || i == hoverIdx ? accent : palette.SliderDotUnfilled))
-                    g.FillEllipse(brush, at - size, y - size, size * 2, size * 2);
+                float at = (float)Math.Round(GetStopX(trackRect, count, i));
+                if (Math.Abs(at - x) < 12 * scale) continue;
+                float radius = (i == hoverIdx && !dragging ? 2.5f : 2f) * scale;
+                using (var dot = new SolidBrush(at < x ? Color.FromArgb(77, 169, 255) : emptyDot))
+                    g.FillEllipse(dot, at - radius, y - radius, radius * 2, radius * 2);
             }
-            float r = (6f + (dragging ? 1f : pressAmount)) * scale;
+            float r = (ThumbRadiusDip + (dragging ? 1f : pressAmount)) * scale;
             var knob = new RectangleF(x - r, y - r, r * 2, r * 2);
-            using (var shadow = new SolidBrush(Color.FromArgb(32, accent)))
-            using (var fill = new SolidBrush(palette.Surface))
-            using (var outline = new Pen(accent, 2.2f * scale))
+            for (int i = 3; i >= 1; --i)
             {
-                g.FillEllipse(shadow, RectangleF.Inflate(knob, 3 * scale, 3 * scale));
-                g.FillEllipse(fill, knob);
-                g.DrawEllipse(outline, knob);
+                var halo = RectangleF.Inflate(knob, i * 0.7f * scale, i * 0.7f * scale);
+                halo.Offset(0, 0.25f * scale);
+                using (var shadow = new SolidBrush(Color.FromArgb(i == 1 ? 24 : 7, Color.Black))) g.FillEllipse(shadow, halo);
             }
+            g.FillEllipse(Brushes.White, knob);
+            g.Restore(state);
         }
     }
 }
