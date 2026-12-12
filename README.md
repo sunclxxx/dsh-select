@@ -116,7 +116,11 @@ npm run build:native
 
 测试涵盖模型超时、路由、取消与中断、进程重启、设置保存及客户端组件。安装了 DSH SDK 时，还会通过真实 Cordis 和 `LlmRuntime` 搭配本地测试适配器运行三项操作。可用 `DSH_TEST_PACKAGE_ROOT` 指定 DSH CLI 包目录。Windows 测试会编译 C#，检查构建缓存、原生结果窗、模板和测试文本框中的选区、空光标及密码框。真实剪贴板测试只在成功创建独立窗口站时运行。`npm run build:native` 将助手编译到当前 `DSH_HOME` 的插件运行目录。
 
-Windows 测试还会统计结果窗在等待和流式输出期间的重绘次数。如果已有 DSH WebDesk，测试会借用其 WebView2 组件，在临时目录加载本地网页，验证焦点停留在按钮时仍能读取选中的段落。也可用 `DSH_SELECT_WEBVIEW2_DIR` 指定包含 WebView2 Core、WinForms 和 x64 Loader 三个 DLL 的目录。未安装这些组件时仅跳过该测试。
+Windows 测试还会统计结果窗在等待和流式输出期间的重绘次数。可选的网页选区测试在临时目录加载本地网页，验证焦点停留在按钮时仍能读取选中的段落。用 `DSH_SELECT_WEBVIEW2_DIR` 指定包含 WebView2 Core、WinForms 和 x64 Loader 三个 DLL 的目录。未安装这些组件时仅跳过该测试。
+
+## 桌面快捷开关
+
+1.2.2 起，划词工具通过 DSH 的 `desktop/tray-controls` 事件声明一个可选开关。支持此事件的桌面宿主可显示它。关闭和开启的行为与设置页一致。插件可单独安装，未使用桌面宿主时仍可在 DSH 设置中控制。
 
 ### 界面回归预览
 

@@ -7,7 +7,6 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { compileNative } from "../lib/runtime-builder.js";
-import { getDshHomeDir } from "../lib/defaults.js";
 
 test("native build cache tracks every module and the shared templates", {
   skip: process.platform !== "win32", timeout: 100000
@@ -73,9 +72,9 @@ test("native Windows helper", {
 test("WebView2 reads the selected paragraph when keyboard focus stays on a button", {
   skip: process.platform !== "win32", timeout: 100000
 }, async (t) => {
-  const sdk = process.env.DSH_SELECT_WEBVIEW2_DIR || path.join(getDshHomeDir(), "dsh-webdesk");
+  const sdk = process.env.DSH_SELECT_WEBVIEW2_DIR;
   const names = ["Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll"];
-  if (!names.every(name => fs.existsSync(path.join(sdk, name)))) {
+  if (!sdk || !names.every(name => fs.existsSync(path.join(sdk, name)))) {
     return t.skip("Optional WebView2 test SDK not installed");
   }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-select-webview-"));

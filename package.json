@@ -1,7 +1,7 @@
 {
   "name": "dsh-select",
   "displayName": "DSH Select",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "Windows selection tools for DeepSeek Harness with prompt editing, follow-up questions and opt-in saving to DSH.",
   "author": "sunclxxx",
   "repository": {

@@ -366,7 +366,12 @@ let allowAuth = true;
 let mockThemePref = "system";
 const settingsListeners = {};
 
+let trayDescriptor;
 const mockCtx = {
+  on(event, fn) {
+    if (event === "desktop/tray-controls") fn(entry => { trayDescriptor = entry; });
+    return () => {};
+  },
   fiber: {},
   effect(fn) {
     const res = fn();
@@ -416,6 +421,14 @@ const mockCtx = {
 
 apply(mockCtx, { spawnHelper: createMockChild, requestIdleMs: 250 });
 await new Promise((r) => setTimeout(r, 30));
+assert.equal(trayDescriptor.id, "dsh-select");
+assert.equal(trayDescriptor.zh, "划词工具");
+assert.equal(trayDescriptor.read(), true);
+assert.throws(() => trayDescriptor.set("off"), /Invalid desktop switch/);
+await trayDescriptor.set(false);
+assert.equal(trayDescriptor.read(), false);
+await trayDescriptor.set(true);
+assert.equal(trayDescriptor.read(), true);
 assert.ok(registeredRoute && registeredRoute.path === "/dsh-select/api");
 assert.ok(mockHelperChild, "Helper process should auto-start when enabled");
 
