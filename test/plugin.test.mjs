@@ -1289,6 +1289,13 @@ assert.equal(latestConfigPush.actionConfigs.optimize.templateId, "custom");
   await new Promise((r) => setTimeout(r, 30));
   rerender();
 
+  const css = styleNodes.find((node) => node.id === "dsh-select-settings-style").textContent;
+  const colors = Array.from(css.matchAll(/#([a-f0-9]{2})([a-f0-9]{2})([a-f0-9]{2})(?:[a-f0-9]{2})?\b/gi));
+  assert.ok(colors.length > 0 && colors.every(([, r, g, b]) => r === g && g === b), "neutral settings palette");
+  const chooser = findAll(rootTree, n => n.props?.className?.includes("dsel-model"))[0];
+  assert.ok(findAll(chooser, n => n.type === "option" && n.props.title === "deepseek-reasoner")
+    .some(n => textOf(n) === "DeepSeek Reasoner"), "model ID available without repeating the name");
+
   // Verify ReasoningEffortSlider renders without "默认", omits lightning icon, and omits left fill at idx === 0 ("off")
   const sliders = findAll(rootTree, (n) => n.props?.role === "slider");
   assert.equal(sliders.length, 1);

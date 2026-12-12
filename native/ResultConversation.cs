@@ -12,6 +12,7 @@ namespace DshSelect
         private readonly DoubleBufferedPanel _commandBar = new DoubleBufferedPanel(), _composer = new DoubleBufferedPanel();
         private readonly Label _hint = new Label { Text = "继续追问，Enter 发送，Shift + Enter 换行", AutoEllipsis = true };
         private readonly TextBox _question = new TextBox();
+        private MenuRenderer _menuRenderer;
         private readonly ContextMenuStrip _popup = new ContextMenuStrip();
         private readonly List<Dictionary<string, string>> _turns = new List<Dictionary<string, string>>();
         private readonly ToolTip _tips = new ToolTip();
@@ -90,7 +91,7 @@ namespace DshSelect
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                 var bounds = Rectangle.Inflate(_question.Bounds, Px(10), Px(8));
                 PixelIcons.Box(e.Graphics, bounds, Px(10), _palette.SurfaceSubtle,
-                    _question.Focused ? _palette.AccentBlue : _palette.Border);
+                    _question.Focused ? _palette.Accent : _palette.Border);
             };
             _question.GotFocus += (s, e) => { _composer.Invalidate(); _hint.Hide(); };
             _question.LostFocus += (s, e) => { _composer.Invalidate(); _hint.Visible = _question.TextLength == 0; };
@@ -135,34 +136,34 @@ namespace DshSelect
         {
             if (_released || _submit == null) return;
             // Lay out from the right so optional replacement and long mode names never cover close.
-            int x = _commandBar.Width - Px(10);
-            bool compact = _commandBar.Width < Px(_origin == null ? 420 : 478);
+            int x = _commandBar.Width - Px(7);
+            bool compact = _commandBar.Width < Px(_origin == null ? 418 : 462);
             _ask.Icon = compact || _isStreaming ? "" : "chat";
             _compare.Icon = compact ? "" : "compare";
             _save.Icon = compact ? "" : "save";
             foreach (var b in new[] { _close, _more, _save, _replace, _compare, _ask })
             {
                 if (b == _replace && _origin == null) continue;
-                int w = Px(b.IconOnly ? 31 : b == _save ? (compact ? 83 : 105) :
-                    b == _replace ? 44 : compact ? 46 : 63);
+                int w = Px(b.IconOnly ? 26 : b == _save ? (compact ? 81 : 101) :
+                    b == _replace ? 38 : compact ? 39 : 57);
                 x -= w;
-                b.SetBounds(x, Px(9), w, Px(32));
-                x -= Px(3);
+                b.SetBounds(x, Px(7), w, Px(28));
+                x -= Px(2);
             }
-            _modeButton.SetBounds(Px(12), Px(9), Math.Max(1, Math.Min(Px(_actionId == "translate" || _actionId == "explain" ? 78 : 124), x - Px(16))), Px(32));
-            int right = _composer.Width - Px(102);
-            _question.SetBounds(Px(24), Px(16), Math.Max(20, right - Px(45)), Px(55));
+            _modeButton.SetBounds(Px(9), Px(7), Math.Max(1, Math.Min(Px(_actionId == "translate" || _actionId == "explain" ? 66 : 108), x - Px(11))), Px(28));
+            int right = _composer.Width - Px(90);
+            _question.SetBounds(Px(19), Px(13), Math.Max(20, right - Px(36)), Px(47));
             _hint.SetBounds(_question.Left, _question.Top, _question.Width, Px(23));
-            _suggest.SetBounds(right, Px(8), Px(88), Px(32));
-            _submit.SetBounds(right, Px(46), Px(88), Px(33));
+            _suggest.SetBounds(right, Px(5), Px(78), Px(28));
+            _submit.SetBounds(right, Px(39), Px(78), Px(29));
         }
 
         private void StyleConversation()
         {
             var prior = _commandsFont;
             _commandsFont = new Font("Microsoft YaHei UI", 13f * _scale, FontStyle.Regular, GraphicsUnit.Pixel);
-            _commandBar.Height = Px(50);
-            _composer.Height = Px(87);
+            _commandBar.Height = Px(42);
+            _composer.Height = Px(73);
             foreach (var panel in new[] { _commandBar, _composer })
             {
                 panel.BackColor = _palette.Surface;
@@ -176,7 +177,7 @@ namespace DshSelect
                 }
             }
             _popup.Font = _commandsFont;
-            _popup.Renderer = new MenuRenderer(_palette, _scale);
+            _menuRenderer = new MenuRenderer(_palette, _scale);
             if (prior != null) prior.Dispose();
             ArrangeCommands();
             UpdateCommands();
@@ -195,10 +196,11 @@ namespace DshSelect
             _modeButton.Text = modes ? ModeName : _config.ActionLabel(_actionId);
             _modeButton.Enabled = modes && available && !_isStreaming;
             _tips.SetToolTip(_modeButton, modes ? "切换优化模式，或指定逐字保留的片段" : _modeButton.Text);
-            _ask.Soft = !_isStreaming;
+            _ask.Primary = !_isStreaming && !_composerOpen;
+            _ask.Soft = _composerOpen || _isStreaming;
             _ask.Text = _isStreaming ? "停止" : _composerOpen ? "收起" : "追问";
             _ask.Enabled = available && (_isStreaming || _turns.Count > 0);
-            _ask.ForeColor = _isStreaming ? _palette.ErrorFg : _palette.AccentBlue;
+            _ask.ForeColor = _isStreaming ? _palette.ErrorFg : _palette.Accent;
             _compare.Enabled = !_isStreaming && _hasTextDelta;
             _compare.Text = _audit.Length > 0 ? "核对" : "对照";
             _compare.ForeColor = _audit.Length > 0 ? _palette.ErrorFg : _palette.TextPrimary;
@@ -341,9 +343,9 @@ namespace DshSelect
             _onRefreshRequested(this);
         }
 
-        private void AddOption(ToolStripItemCollection list, string label, Action action, bool check = false)
+        private void AddOption(ToolStripItemCollection list, string label, Action action, bool check = false, string icon = "", string detail = "")
         {
-            var item = new ToolStripMenuItem(label.Replace("&", "&&")) { Checked = check };
+            var item = new MenuEntry(label, icon, detail) { Checked = check };
             item.Click += (s, e) => { if (!_wiped && !_isStreaming && !_saveBusy) action(); };
             list.Add(item);
         }
@@ -352,22 +354,13 @@ namespace DshSelect
         {
             StyleMenu(_popup);
             if (_captureMenu != null) { _captureMenu(_popup); return; }
-            _popup.Show(anchor, new Point(0, anchor.Height + Px(4)));
+            int left = anchor == _more || anchor == _suggest ? anchor.Width - _popup.MinimumSize.Width : 0;
+            _popup.Show(anchor, new Point(left, anchor.Height + Px(4)));
         }
 
         private void StyleMenu(ToolStripDropDown menu)
         {
-            menu.BackColor = _palette.Surface;
-            menu.Renderer = _popup.Renderer;
-            menu.Font = _commandsFont;
-            menu.Padding = new Padding(Px(3), Px(5), Px(3), Px(5));
-            foreach (ToolStripItem option in menu.Items)
-            {
-                var item = option as ToolStripMenuItem;
-                if (item == null) continue;
-                item.Padding = new Padding(Px(4), Px(7), Px(8), Px(7));
-                if (item.HasDropDownItems) StyleMenu(item.DropDown);
-            }
+            _menuRenderer.Apply(menu, _commandsFont);
         }
 
         private void ResetMenu()
@@ -384,19 +377,19 @@ namespace DshSelect
                 AddOption(_popup.Items, mode.Value, () => { _mode = mode.Key; RestartOriginal(); }, mode.Key == _mode);
             }
             _popup.Items.Add(new ToolStripSeparator());
-            AddOption(_popup.Items, "指定逐字保留的片段…", ProtectPhrases);
+            AddOption(_popup.Items, "逐字保留…", ProtectPhrases, icon: "context");
             OpenMenu(_modeButton);
         }
 
         private void ProtectPhrases()
         {
-            using (var window = Dialog("逐字保留 · 提示词优化", 540, 400))
+            using (var window = Dialog("逐字保留 · 提示词优化", 470, 345))
             {
                 var original = Editor(_sourceText, true);
                 var phrases = Editor(string.Join("\n", _preserve), false);
                 window.Controls.Add(Field(phrases, "需原样保留的片段"));
                 window.Controls.Add(Note("需原样保留的片段\n每行一个，最多 16 行，每行 180 字。若结果遗漏片段，将禁用替换。", 60, false));
-                window.Controls.Add(Field(original, "原文", 118));
+                window.Controls.Add(Field(original, "原文", 88));
                 window.Controls.Add(Note("原文", 24, false));
                 var ok = ConfirmButton(window, "保留并重新优化");
                 phrases.TextChanged += (s, e) => {
@@ -425,42 +418,55 @@ namespace DshSelect
         private void ShowOptions()
         {
             ResetMenu();
-            if (_turns.Count > 0) AddOption(_popup.Items, "查看问答记录  ·  " + _turns.Count + " 轮", () => ShowTranscript(true));
-            AddOption(_popup.Items, "补充语境并重新生成…", EditContext);
+            if (_turns.Count > 0)
+                AddOption(_popup.Items, "问答记录", () => ShowTranscript(true), icon: "history", detail: _turns.Count + " 轮");
+            AddOption(_popup.Items, "补充语境…", EditContext, icon: "context");
             if (_actionId == "translate" && _sourceText.Length > 1800)
                 AddOption(_popup.Items, _segmented ? "改为单次翻译" : "分段翻译原文（逐段调用模型）", () => {
                     _segmented = !_segmented;
                     RestartOriginal();
-                });
-            if (_config.ActionConfigs.ContainsKey(_actionId))
+                }, icon: "split");
+            var choices = _config.GetTemplatesForAction(_actionId);
+            bool hasTemplates = choices.Count > 0 && _config.ActionConfigs.ContainsKey(_actionId);
+            if (hasTemplates || (_catalog != null && _catalog.Models.Count > 0))
+                _popup.Items.Add(new ToolStripSeparator());
+            if (hasTemplates)
             {
-                var templates = new ToolStripMenuItem("用其他模板处理原文");
-                foreach (var entry in _config.GetTemplatesForAction(_actionId))
+                var templates = new MenuEntry("切换模板", "templates");
+                string active = _template.Length == 0 ? _config.ActionConfigs[_actionId].TemplateId : _template;
+                foreach (var entry in choices)
                 {
                     var tpl = entry;
-                    AddOption(templates.DropDownItems, tpl.Label, () => { _template = tpl.Id; RestartOriginal(); }, tpl.Id == _template);
+                    AddOption(templates.DropDownItems, tpl.Label, () => { _template = tpl.Id; RestartOriginal(); }, tpl.Id == active);
                 }
                 _popup.Items.Add(templates);
             }
             if (_catalog != null && _catalog.Models.Count > 0)
             {
-                var models = new ToolStripMenuItem("切换模型并重试本轮");
-                var comparison = new ToolStripMenuItem("另用模型处理原文并保留两版");
-                AddOption(models.DropDownItems, "恢复功能默认模型", () => { _runOverride = null; Regenerate(); });
+                var models = new MenuEntry("换模型重试", "refresh");
+                var comparison = _turns.Count > 0 ? new MenuEntry("对比模型结果", "compare") : null;
+                AddOption(models.DropDownItems, "使用默认模型", () => { _runOverride = null; Regenerate(); }, _runOverride == null);
+                models.DropDownItems.Add(new ToolStripSeparator());
+                var names = _catalog.Models.ToLookup(m => new { m.ProviderName, m.Name });
                 foreach (var entry in _catalog.Models)
                 {
                     var model = entry;
-                    AddOption(models.DropDownItems, model.ProviderName + "  /  " + model.Name, () => {
+                    bool duplicate = names[new { model.ProviderName, model.Name }].Count() > 1;
+                    string label = string.IsNullOrEmpty(model.Name) || duplicate ? model.Id : model.Name;
+                    string provider = string.IsNullOrEmpty(model.ProviderName) ? model.Provider : model.ProviderName;
+                    AddOption(models.DropDownItems, label, () => {
                         _runOverride = new RunModelOverride { Provider = model.Provider, Model = model.Id };
                         Regenerate();
-                    });
-                    AddOption(comparison.DropDownItems, model.ProviderName + "  /  " + model.Name, () => {
+                    }, _runOverride != null && _runOverride.Provider == model.Provider && _runOverride.Model == model.Id,
+                        detail: provider);
+                    if (comparison == null) continue;
+                    AddOption(comparison.DropDownItems, label, () => {
                         _runOverride = new RunModelOverride { Provider = model.Provider, Model = model.Id };
                         RestartOriginal();
-                    });
+                    }, detail: provider);
                 }
                 _popup.Items.Add(models);
-                if (_turns.Count > 0) _popup.Items.Add(comparison);
+                if (comparison != null) _popup.Items.Add(comparison);
             }
             OpenMenu(_more);
         }
@@ -485,13 +491,13 @@ namespace DshSelect
         private Form Dialog(string title, int width, int height)
         {
             var area = Screen.FromControl(this).WorkingArea;
-            var size = new Size(Math.Min(area.Width - 32, Px(width)), Math.Min(area.Height - 32, Px(height + 76)));
+            var size = new Size(Math.Min(area.Width - 32, Px(width)), Math.Min(area.Height - 32, Px(height + 62)));
             var window = new DialogWindow {
                 Text = title, StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false, Edge = Px(6),
                 FormBorderStyle = FormBorderStyle.None, AutoScaleMode = AutoScaleMode.None, ClientSize = size,
-                MinimumSize = new Size(Math.Min(size.Width, Px(470)), size.Height), BackColor = _palette.Surface,
+                MinimumSize = new Size(Math.Min(size.Width, Px(385)), size.Height), BackColor = _palette.Surface,
                 ForeColor = _palette.TextPrimary, Font = _commandsFont, TopMost = true, KeyPreview = true,
-                Padding = new Padding(Px(20), Px(8), Px(20), Px(16))
+                Padding = new Padding(Px(16), Px(6), Px(16), Px(12))
             };
             window.Paint += (s, e) => {
                 using (var pen = new Pen(_palette.Border))
@@ -504,22 +510,22 @@ namespace DshSelect
 
         private DialogResult ShowOwned(Form window)
         {
-            var header = new DoubleBufferedPanel { Dock = DockStyle.Top, Height = Px(54) };
+            var header = new DoubleBufferedPanel { Dock = DockStyle.Top, Height = Px(46) };
             var close = Command(header, "关闭", () => window.DialogResult = DialogResult.Cancel);
             close.TabStop = false;
             close.Icon = "close";
             close.IconOnly = true;
-            close.SetBounds(header.Width - Px(30), Px(4), Px(30), Px(30));
+            close.SetBounds(header.Width - Px(26), Px(4), Px(26), Px(26));
             close.Anchor = AnchorStyles.Right | AnchorStyles.Top;
             header.Paint += (s, e) => {
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                PixelIcons.Box(e.Graphics, new Rectangle(0, Px(4), Px(31), Px(31)), Px(9), _palette.AccentSoft, Color.Empty);
-                PixelIcons.DrawWhale(e.Graphics, new Rectangle(Px(5), Px(9), Px(20), Px(20)), _palette.AccentBlue, _palette.AccentTrackFill);
-                using (var heading = new Font(NativeMethods.UiFontName, 16 * _scale, FontStyle.Bold, GraphicsUnit.Pixel))
-                    TextRenderer.DrawText(e.Graphics, window.Text, heading, new Rectangle(Px(38), 0, header.Width - Px(75), Px(39)),
+                PixelIcons.Box(e.Graphics, new Rectangle(0, Px(4), Px(26), Px(26)), Px(7), _palette.AccentSoft, Color.Empty);
+                PixelIcons.DrawWhale(e.Graphics, new Rectangle(Px(4), Px(8), Px(18), Px(18)), _palette.Accent, _palette.AccentTrackFill);
+                using (var heading = new Font(NativeMethods.UiFontName, 14 * _scale, FontStyle.Bold, GraphicsUnit.Pixel))
+                    TextRenderer.DrawText(e.Graphics, window.Text, heading, new Rectangle(Px(32), 0, header.Width - Px(64), Px(34)),
                         _palette.TextPrimary, TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
                 using (var line = new Pen(_palette.Separator))
-                    e.Graphics.DrawLine(line, 0, Px(47), header.Width, Px(47));
+                    e.Graphics.DrawLine(line, 0, Px(40), header.Width, Px(40));
             };
             header.MouseDown += (s, e) => {
                 if (e.Button != MouseButtons.Left) return;
@@ -539,15 +545,15 @@ namespace DshSelect
 
         private Button ConfirmButton(Form window, string label)
         {
-            var panel = new DoubleBufferedPanel { Dock = DockStyle.Bottom, Height = Px(58) };
+            var panel = new DoubleBufferedPanel { Dock = DockStyle.Bottom, Height = Px(47) };
             var ok = Command(panel, label, () => window.DialogResult = DialogResult.OK);
             ok.Primary = true;
-            int width = Px(Math.Max(118, label.Length * 14 + 36));
-            ok.SetBounds(panel.Width - width, Px(20), width, Px(36));
+            int width = Px(Math.Max(98, label.Length * 14 + 28));
+            ok.SetBounds(panel.Width - width, Px(14), width, Px(30));
             ok.Anchor = AnchorStyles.Right | AnchorStyles.Top;
             var cancel = Command(panel, "取消", () => window.DialogResult = DialogResult.Cancel);
             cancel.Outline = true;
-            cancel.SetBounds(ok.Left - Px(88), Px(20), Px(78), Px(36));
+            cancel.SetBounds(ok.Left - Px(72), Px(14), Px(64), Px(30));
             cancel.Anchor = AnchorStyles.Right | AnchorStyles.Top;
             window.CancelButton = cancel;
             window.Controls.Add(panel);
@@ -566,16 +572,18 @@ namespace DshSelect
         {
             var panel = new DoubleBufferedPanel {
                 Dock = height > 0 ? DockStyle.Top : DockStyle.Fill, Height = Px(height),
-                Padding = new Padding(Px(12), Px(10), Px(12), Px(10))
+                Padding = new Padding(Px(10), Px(8), Px(10), Px(8))
             };
             input.AccessibleName = name;
+            if (input is TextBoxBase)
+                input.HandleCreated += (s, e) => NativeMethods.ApplyTextTheme((TextBoxBase)input, _palette);
             input.Dock = DockStyle.Fill;
             input.BackColor = _palette.SurfaceSubtle;
             panel.Controls.Add(input);
             panel.Paint += (s, e) => {
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                 PixelIcons.Box(e.Graphics, panel.ClientRectangle, Px(9), _palette.SurfaceSubtle,
-                    input.Focused ? _palette.AccentBlue : _palette.Border);
+                    input.Focused ? _palette.Accent : _palette.Border);
             };
             input.GotFocus += (s, e) => panel.Invalidate();
             input.LostFocus += (s, e) => panel.Invalidate();
@@ -605,7 +613,7 @@ namespace DshSelect
         {
             var button = new UiButton(_palette, _scale) {
                 Text = selected < 0 ? "请选择工作区" : items[selected], Dropdown = true, Outline = true,
-                LeftAligned = true, Height = Px(38), Dock = DockStyle.Top, ForeColor = _palette.TextPrimary
+                LeftAligned = true, Height = Px(33), Dock = DockStyle.Top, ForeColor = _palette.TextPrimary
             };
             var menu = new ContextMenuStrip();
             button.ContextMenuStrip = menu;
@@ -613,7 +621,7 @@ namespace DshSelect
             for (int i = 0; i < items.Count; ++i)
             {
                 int index = i;
-                var option = new ToolStripMenuItem(items[i].Replace("&", "&&")) { Checked = selected == i };
+                var option = new MenuEntry(items[i]) { Checked = selected == i };
                 menu.Items.Add(option);
                 option.Click += (s, e) => {
                     if (selected >= 0) ((ToolStripMenuItem)menu.Items[selected]).Checked = false;
@@ -623,9 +631,8 @@ namespace DshSelect
                     select(index);
                 };
             }
-            StyleMenu(menu);
+            menu.Opening += (s, e) => _menuRenderer.Apply(menu, button.Font, button.Width);
             button.Click += (s, e) => {
-                menu.MinimumSize = new Size(button.Width, 0);
                 menu.Show(button, new Point(0, button.Height + Px(3)));
             };
             button.KeyDown += (s, e) => {
@@ -644,7 +651,7 @@ namespace DshSelect
 
         private void ShowTranscript(bool history)
         {
-            using (var window = Dialog(history ? "问答记录 · 仅本窗口" : "原文与结果对照", 800, 476))
+            using (var window = Dialog(history ? "问答记录 · 仅本窗口" : "原文与结果对照", history ? 490 : 674, history ? 338 : 360))
             {
                 if (history)
                 {
@@ -656,7 +663,7 @@ namespace DshSelect
                         int number = 0;
                         foreach (var pair in _turns)
                         {
-                            AppendTranscript(log, "第 " + (++number) + " 轮   ·   你", bold, _palette.AccentBlue);
+                            AppendTranscript(log, "第 " + (++number) + " 轮   ·   你", bold, _palette.Accent);
                             AppendTranscript(log, pair["question"] + "\n", _commandsFont, _palette.TextPrimary);
                             AppendTranscript(log, pair["model"], bold, _palette.SuccessFg);
                             AppendTranscript(log, pair["answer"] + "\n", _commandsFont, _palette.TextPrimary);
@@ -680,10 +687,10 @@ namespace DshSelect
                     });
                     split.Panel1.Controls.Add(Note("", 8, false));
                     if (sources.Count > 1) split.Panel1.Controls.Add(previous);
-                    else { previous.Dispose(); split.Panel1.Controls.Add(Note(sources[0], 38, false)); }
+                    else { previous.Dispose(); split.Panel1.Controls.Add(Note(sources[0], 33, false)); }
                     split.Panel2.Controls.Add(Field(Editor(_fullBuffer.ToString(), true), "当前结果"));
                     split.Panel2.Controls.Add(Note("", 8, false));
-                    split.Panel2.Controls.Add(Note("当前结果  ·  " + _fullBuffer.Length + " 字符", 38, false));
+                    split.Panel2.Controls.Add(Note("当前结果  ·  " + _fullBuffer.Length + " 字符", 33, false));
                     window.Controls.Add(split);
                     if (_actionId == "optimize")
                     {
@@ -703,7 +710,7 @@ namespace DshSelect
 
         private void EditContext()
         {
-            using (var window = Dialog("补充语境", 520, 276))
+            using (var window = Dialog("补充语境", 452, 233))
             {
                 var box = Editor(_context, false);
                 box.MaxLength = 2000;
@@ -730,7 +737,7 @@ namespace DshSelect
         private async void ReplaceOriginal()
         {
             if (_origin == null || _replacing || _wiped || !_replace.Enabled) return;
-            using (var window = Dialog("确认替换原选区", 540, 334))
+            using (var window = Dialog("确认替换原选区", 468, 256))
             {
                 string text = _fullBuffer.ToString();
                 window.Controls.Add(Field(Editor(text, true), "替换内容"));
@@ -773,7 +780,7 @@ namespace DshSelect
                 UpdateCommands();
                 return;
             }
-            using (var window = Dialog("保存对话到 DSH", 490, 278))
+            using (var window = Dialog("保存对话到 DSH", 420, 236))
             {
                 var title = new TextBox { Text = "划词 · " + _config.ActionLabel(_actionId) + "  " + DateTime.Now.ToString("MM-dd HH:mm"),
                     Dock = DockStyle.Top, MaxLength = 80, BackColor = _palette.SurfaceSubtle, ForeColor = _palette.TextPrimary };
@@ -783,10 +790,10 @@ namespace DshSelect
                 var labels = workspaces.Select(w => HelperConfig.Field(w, "title") + "  ·  " + HelperConfig.Field(w, "path")).ToList();
                 var list = Choice(labels, selected, index => { selected = index; ok.Enabled = true; });
                 window.Controls.Add(list);
-                window.Controls.Add(Note("目标工作区", 39, false));
-                window.Controls.Add(Field(title, "会话标题", 40));
-                window.Controls.Add(Note("会话标题", 34, false));
-                window.Controls.Add(Note("将新建会话，保存 " + _turns.Count + " 轮完整问答及已提交的语境。\n思考过程、草稿和失败的回答不会保存。", 54, false));
+                window.Controls.Add(Note("目标工作区", 32, false));
+                window.Controls.Add(Field(title, "会话标题", 35));
+                window.Controls.Add(Note("会话标题", 28, false));
+                window.Controls.Add(Note("将新建会话，保存 " + _turns.Count + " 轮完整问答及已提交的语境。\n思考过程、草稿和失败的回答不会保存。", 46, false));
                 ok = ConfirmButton(window, "保存到 DSH");
                 ok.Enabled = selected >= 0;
                 if (ShowOwned(window) != DialogResult.OK || selected < 0 || _wiped)

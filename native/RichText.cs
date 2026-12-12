@@ -305,14 +305,7 @@ namespace DshSelect
         {
             BackColor = palette.Surface;
             ForeColor = palette.TextPrimary;
-            if (IsHandleCreated)
-            {
-                try
-                {
-                    NativeMethods.SetWindowTheme(Handle, palette.Dark ? "DarkMode_Explorer" : "Explorer", null);
-                }
-                catch { }
-            }
+            NativeMethods.ApplyTextTheme(this, palette);
         }
 
         public NativeMethods.POINT GetScrollPosPoint()

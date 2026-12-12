@@ -30,7 +30,7 @@ namespace DshSelect
         public readonly Color CodeFg;
         public readonly Color TooltipBg;
         public readonly Color TooltipFg;
-        public readonly Color AccentBlue;
+        public readonly Color Accent;
         public readonly Color AccentTrackFill;
         public readonly Color SliderTrackBg;
         public readonly Color SliderDotUnfilled;
@@ -39,30 +39,32 @@ namespace DshSelect
         public ThemePalette(bool dark)
         {
             Dark = dark;
-            Surface = dark ? Color.FromArgb(23, 29, 41) : Color.FromArgb(255, 255, 255);
-            SurfaceSubtle = dark ? Color.FromArgb(32, 40, 56) : Color.FromArgb(244, 247, 251);
-            Border = dark ? Color.FromArgb(57, 70, 90) : Color.FromArgb(216, 224, 235);
-            Separator = dark ? Color.FromArgb(44, 56, 75) : Color.FromArgb(232, 237, 244);
-            HoverBg = dark ? Color.FromArgb(48, 60, 80) : Color.FromArgb(233, 239, 248);
-            ActivePillBg = dark ? Color.FromArgb(55, 99, 217) : Color.FromArgb(48, 94, 219);
-            ActivePillFg = Color.White;
-            TextPrimary = dark ? Color.FromArgb(239, 244, 252) : Color.FromArgb(23, 36, 58);
-            TextSecondary = dark ? Color.FromArgb(197, 208, 225) : Color.FromArgb(66, 82, 107);
-            TextMuted = dark ? Color.FromArgb(166, 181, 203) : Color.FromArgb(89, 106, 131);
-            SuccessFg = dark ? Color.FromArgb(102, 223, 188) : Color.FromArgb(5, 119, 85);
-            ErrorFg = dark ? Color.FromArgb(255, 150, 165) : Color.FromArgb(186, 50, 72);
-            CodeFg = dark ? Color.FromArgb(211, 225, 250) : Color.FromArgb(52, 73, 103);
-            TooltipBg = dark ? Color.FromArgb(51, 67, 90) : Color.FromArgb(26, 38, 60);
-            TooltipFg = dark ? Color.FromArgb(247, 250, 255) : Color.FromArgb(255, 255, 255);
-            AccentBlue = dark ? Color.FromArgb(150, 184, 255) : Color.FromArgb(36, 84, 206);
-            AccentSoft = dark ? Color.FromArgb(37, 57, 98) : Color.FromArgb(234, 240, 255);
-            AccentTrackFill = dark ? Color.FromArgb(132, 168, 255) : Color.FromArgb(55, 105, 234);
-            SliderTrackBg = dark ? Color.FromArgb(67, 82, 108) : Color.FromArgb(220, 228, 239);
-            SliderDotUnfilled = dark ? Color.FromArgb(131, 151, 184) : Color.FromArgb(147, 165, 192);
+            Surface = dark ? Gray(29) : Gray(255);
+            SurfaceSubtle = dark ? Gray(38) : Gray(247);
+            Border = dark ? Gray(62) : Gray(225);
+            Separator = dark ? Gray(50) : Gray(237);
+            HoverBg = dark ? Gray(50) : Gray(241);
+            ActivePillBg = dark ? Gray(242) : Gray(27);
+            ActivePillFg = dark ? Gray(23) : Gray(255);
+            TextPrimary = dark ? Gray(245) : Gray(24);
+            TextSecondary = dark ? Gray(212) : Gray(60);
+            TextMuted = dark ? Gray(174) : Gray(101);
+            SliderTrackBg = dark ? Gray(76) : Gray(224);
+            SliderDotUnfilled = dark ? Gray(142) : Gray(148);
+            Accent = TextPrimary;
+            AccentSoft = dark ? Gray(52) : Gray(241);
+            AccentTrackFill = ActivePillBg;
+            SuccessFg = TextSecondary;
+            ErrorFg = TextPrimary;
+            CodeFg = TextSecondary;
+            TooltipBg = ActivePillBg;
+            TooltipFg = ActivePillFg;
             PixelInk = TextPrimary;
             PixelMid = TextSecondary;
             PixelMuted = TextMuted;
         }
+
+        private static Color Gray(int level) { return Color.FromArgb(level, level, level); }
 
         public static Color Blend(Color a, Color b, float t)
         {
@@ -234,6 +236,21 @@ namespace DshSelect
                         g.DrawLine(p, 7, 8, 13, 8); break;
                     case "save":
                         g.DrawPolygon(p, new[] { new Point(4, 3), new Point(16, 3), new Point(16, 17), new Point(10, 13), new Point(4, 17) }); break;
+                    case "history":
+                        g.DrawArc(p, 3, 3, 14, 14, 215, 305);
+                        g.DrawLines(p, new[] { new Point(2, 3), new Point(2, 7), new Point(6, 7) });
+                        g.DrawLines(p, new[] { new Point(10, 6), new Point(10, 10), new Point(13, 12) }); break;
+                    case "context":
+                        g.DrawLines(p, new[] { new Point(9, 4), new Point(3, 4), new Point(3, 17),
+                            new Point(16, 17), new Point(16, 11) });
+                        g.DrawPolygon(p, new[] { new Point(7, 13), new Point(8, 10), new Point(16, 2),
+                            new Point(18, 4), new Point(10, 12) }); break;
+                    case "templates":
+                        using (var card = CreateRoundedRect(new RectangleF(3, 3, 14, 14), 2)) g.DrawPath(p, card);
+                        g.DrawLine(p, 3, 8, 17, 8); g.DrawLine(p, 8, 8, 8, 17); break;
+                    case "split":
+                        g.DrawLine(p, 3, 4, 17, 4); g.DrawLine(p, 3, 7, 12, 7);
+                        g.DrawLine(p, 3, 13, 17, 13); g.DrawLine(p, 3, 16, 12, 16); break;
                     case "compare":
                         using (var box = CreateRoundedRect(new RectangleF(2, 3, 16, 14), 2)) g.DrawPath(p, box);
                         g.DrawLine(p, 10, 3, 10, 17); break;

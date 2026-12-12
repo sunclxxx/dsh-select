@@ -191,7 +191,7 @@ namespace DshSelect
                 AcceptsReturn = true,
                 Visible = false
             };
-            _promptBox.HandleCreated += (s, e) => ApplyTextBoxNativeTheme(_promptBox);
+            _promptBox.HandleCreated += (s, e) => NativeMethods.ApplyTextTheme(_promptBox, _palette);
             _promptBox.TextChanged += (s, e) =>
             {
                 if (!_suppressTextSync)
@@ -221,7 +221,7 @@ namespace DshSelect
                 AcceptsReturn = true,
                 Visible = false
             };
-            _excludedBox.HandleCreated += (s, e) => ApplyTextBoxNativeTheme(_excludedBox);
+            _excludedBox.HandleCreated += (s, e) => NativeMethods.ApplyTextTheme(_excludedBox, _palette);
             _excludedBox.TextChanged += (s, e) =>
             {
                 if (!_suppressTextSync)
@@ -241,7 +241,7 @@ namespace DshSelect
                 MaxLength = 40,
                 Visible = false
             };
-            _tplNameBox.HandleCreated += (s, e) => ApplyTextBoxNativeTheme(_tplNameBox);
+            _tplNameBox.HandleCreated += (s, e) => NativeMethods.ApplyTextTheme(_tplNameBox, _palette);
             _tplNameBox.GotFocus += (s, e) => Invalidate();
             _tplNameBox.LostFocus += (s, e) => Invalidate();
             _tplNameBox.KeyDown += (s, e) =>
@@ -643,30 +643,20 @@ namespace DshSelect
             }
         }
 
-        private void ApplyTextBoxNativeTheme(TextBox tb)
-        {
-            if (tb == null || tb.IsDisposed || !tb.IsHandleCreated) return;
-            try
-            {
-                NativeMethods.SetWindowTheme(tb.Handle, _palette.Dark ? "DarkMode_Explorer" : "Explorer", null);
-            }
-            catch { }
-        }
-
         private void ApplyScaleAndTheme()
         {
             _scale = NativeMethods.GetDpiScale(IsHandleCreated ? Handle : IntPtr.Zero);
             BackColor = _palette.Surface;
             var area = Screen.FromPoint(IsHandleCreated ? Location : Cursor.Position).WorkingArea;
             if (area.Height > 200 && area.Width > 200)
-                _scale = Math.Min(_scale, Math.Min((area.Height - 24f) / 640, (area.Width - 24f) / 468));
-            Size = new Size(NativeMethods.Scale(468, _scale), NativeMethods.Scale(640, _scale));
+                _scale = Math.Min(_scale, Math.Min((area.Height - 24f) / 548, (area.Width - 24f) / 412));
+            Size = new Size(NativeMethods.Scale(412, _scale), NativeMethods.Scale(548, _scale));
 
             string uiFont = NativeMethods.UiFontName;
-            if (_inputFont == null || Math.Abs(_inputFont.Size - 13 * _scale) > 0.01 || !string.Equals(_inputFont.Name, uiFont, StringComparison.Ordinal))
+            if (_inputFont == null || Math.Abs(_inputFont.Size - 12 * _scale) > 0.01 || !string.Equals(_inputFont.Name, uiFont, StringComparison.Ordinal))
             {
                 var oldFont = _inputFont;
-                var nextFont = new Font(uiFont, 13f * _scale, FontStyle.Regular, GraphicsUnit.Pixel);
+                var nextFont = new Font(uiFont, 12f * _scale, FontStyle.Regular, GraphicsUnit.Pixel);
                 // Detach from child TextBoxes BEFORE disposing oldFont so Control.set_Font's Font.Equals() check never leaves a disposed Font attached
                 _promptBox.Font = null;
                 _excludedBox.Font = null;
@@ -693,9 +683,9 @@ namespace DshSelect
             _excludedBox.ForeColor = _palette.TextPrimary;
             _tplNameBox.BackColor = _palette.Surface;
             _tplNameBox.ForeColor = _palette.TextPrimary;
-            ApplyTextBoxNativeTheme(_promptBox);
-            ApplyTextBoxNativeTheme(_excludedBox);
-            ApplyTextBoxNativeTheme(_tplNameBox);
+            NativeMethods.ApplyTextTheme(_promptBox, _palette);
+            NativeMethods.ApplyTextTheme(_excludedBox, _palette);
+            NativeMethods.ApplyTextTheme(_tplNameBox, _palette);
 
             if (IsHandleCreated) NativeMethods.ApplyWindowChrome(Handle, _palette);
         }
@@ -1198,16 +1188,16 @@ namespace DshSelect
         {
             int w = Width;
             int h = Height;
-            int pad = NativeMethods.Scale(16, _scale);
-            int headerH = NativeMethods.Scale(52, _scale);
+            int pad = NativeMethods.Scale(13, _scale);
+            int headerH = NativeMethods.Scale(43, _scale);
             _headerRect = new Rectangle(0, 0, w, headerH);
 
-            int closeSz = NativeMethods.Scale(32, _scale);
+            int closeSz = NativeMethods.Scale(28, _scale);
             _closeBtnRect = new Rectangle(w - pad - closeSz, (headerH - closeSz) / 2, closeSz, closeSz);
 
             // Top 3 segmented tabs
             int tabY = headerH;
-            int tabH = NativeMethods.Scale(36, _scale);
+            int tabH = NativeMethods.Scale(32, _scale);
             int tabInnerPad = NativeMethods.Scale(3, _scale);
             int tabAreaW = w - pad * 2 - tabInnerPad * 2;
             int oneTabW = tabAreaW / 3;
@@ -1219,12 +1209,12 @@ namespace DshSelect
             }
 
             // Footer buttons
-            int footH = NativeMethods.Scale(58, _scale);
+            int footH = NativeMethods.Scale(48, _scale);
             int footY = h - footH;
-            int fBtnH = NativeMethods.Scale(34, _scale);
+            int fBtnH = NativeMethods.Scale(30, _scale);
             int fBtnY = footY + (footH - fBtnH) / 2;
-            int doneW = NativeMethods.Scale(76, _scale);
-            int prevW = NativeMethods.Scale(104, _scale);
+            int doneW = NativeMethods.Scale(66, _scale);
+            int prevW = NativeMethods.Scale(96, _scale);
             _doneBtnRect = new Rectangle(w - pad - doneW, fBtnY, doneW, fBtnH);
             _previewBtnRect = new Rectangle(_doneBtnRect.X - NativeMethods.Scale(8, _scale) - prevW, fBtnY, prevW, fBtnH);
 
@@ -1242,7 +1232,7 @@ namespace DshSelect
 
             int cardX = pad;
             int cardW = w - pad * 2;
-            int inPad = NativeMethods.Scale(16, _scale);
+            int inPad = NativeMethods.Scale(12, _scale);
             int innerW = cardW - inPad * 2;
             int contentTop = ContentTop;
 
@@ -1250,11 +1240,11 @@ namespace DshSelect
             {
                 RebuildActiveEffortStops(false);
                 int refSz = NativeMethods.Scale(22, _scale);
-                _modelRefreshRect = new Rectangle(cardX + cardW - inPad - refSz, contentTop + NativeMethods.Scale(9, _scale), refSz, refSz);
-                _globalModelBtnRect = new Rectangle(cardX + inPad, contentTop + NativeMethods.Scale(33, _scale), innerW, NativeMethods.Scale(34, _scale));
+                _modelRefreshRect = new Rectangle(cardX + cardW - inPad - refSz, contentTop + NativeMethods.Scale(5, _scale), refSz, refSz);
+                _globalModelBtnRect = new Rectangle(cardX + inPad, contentTop + NativeMethods.Scale(29, _scale), innerW, NativeMethods.Scale(30, _scale));
 
-                int readoutY = _globalModelBtnRect.Bottom + NativeMethods.Scale(10, _scale);
-                int readoutH = NativeMethods.Scale(30, _scale);
+                int readoutY = _globalModelBtnRect.Bottom + NativeMethods.Scale(5, _scale);
+                int readoutH = NativeMethods.Scale(26, _scale);
                 _sliderReadoutRect = new Rectangle(cardX + inPad, readoutY, innerW, readoutH);
                 int c1H;
                 int rowH;
@@ -1266,13 +1256,13 @@ namespace DshSelect
                     _sliderHitRect = _effortStops.Count >= 2
                         ? new Rectangle(cardX + inPad, trackY - NativeMethods.Scale(3, _scale), innerW, trackH + NativeMethods.Scale(6, _scale))
                         : Rectangle.Empty;
-                    c1H = NativeMethods.Scale(148, _scale);
-                    rowH = NativeMethods.Scale(44, _scale);
+                    c1H = NativeMethods.Scale(129, _scale);
+                    rowH = NativeMethods.Scale(38, _scale);
                 }
                 else
                 {
-                    c1H = NativeMethods.Scale(114, _scale);
-                    rowH = NativeMethods.Scale(45, _scale);
+                    c1H = NativeMethods.Scale(101, _scale);
+                    rowH = NativeMethods.Scale(39, _scale);
                 }
 
                 // Card 2: 5 rows balanced with bottom hint card
@@ -1281,15 +1271,15 @@ namespace DshSelect
                 LayoutSegmentedRight(cardX + cardW - inPad, c2Y + rowH, rowH, NativeMethods.Scale(196, _scale), _targetRects);
                 LayoutSegmentedRight(cardX + cardW - inPad, c2Y + rowH * 2, rowH, NativeMethods.Scale(156, _scale), _fontRects);
 
-                int swW = NativeMethods.Scale(38, _scale);
-                int swH = NativeMethods.Scale(21, _scale);
+                int swW = NativeMethods.Scale(33, _scale);
+                int swH = NativeMethods.Scale(18, _scale);
                 _clipSwitchRect = new Rectangle(cardX + cardW - inPad - swW, c2Y + rowH * 3 + (rowH - swH) / 2, swW, swH);
                 _fastSwitchRect = new Rectangle(cardX + cardW - inPad - swW, c2Y + rowH * 4 + (rowH - swH) / 2, swW, swH);
             }
             else if (_activeTab == 1)
             {
                 RebuildActiveEffortStops(true);
-                int subH = NativeMethods.Scale(32, _scale);
+                int subH = NativeMethods.Scale(29, _scale);
                 int subPad = NativeMethods.Scale(2, _scale);
                 int oneW = (cardW - subPad * 2) / 3;
                 for (int i = 0; i < 3; i++)
@@ -1300,18 +1290,18 @@ namespace DshSelect
                 }
 
                 int cardY = contentTop + subH + NativeMethods.Scale(8, _scale);
-                int swW = NativeMethods.Scale(38, _scale);
-                int swH = NativeMethods.Scale(21, _scale);
-                int row1H = NativeMethods.Scale(43, _scale);
+                int swW = NativeMethods.Scale(33, _scale);
+                int swH = NativeMethods.Scale(18, _scale);
+                int row1H = NativeMethods.Scale(37, _scale);
                 _actionEnableSwitchRect = new Rectangle(cardX + cardW - inPad - swW, cardY + (row1H - swH) / 2, swW, swH);
 
-                _actionModelBtnRect = new Rectangle(cardX + inPad, cardY + row1H + NativeMethods.Scale(26, _scale), innerW, NativeMethods.Scale(32, _scale));
+                _actionModelBtnRect = new Rectangle(cardX + inPad, cardY + row1H + NativeMethods.Scale(24, _scale), innerW, NativeMethods.Scale(29, _scale));
 
                 bool showSlider = _effortStops.Count > 0;
-                int yCursor = _actionModelBtnRect.Bottom + NativeMethods.Scale(10, _scale);
+                int yCursor = _actionModelBtnRect.Bottom + NativeMethods.Scale(6, _scale);
                 if (showSlider)
                 {
-                    int readoutH = NativeMethods.Scale(30, _scale);
+                    int readoutH = NativeMethods.Scale(26, _scale);
                     _sliderReadoutRect = new Rectangle(cardX + inPad, yCursor, innerW, readoutH);
                     int trackY = yCursor + readoutH + NativeMethods.Scale(ReasoningSliderPainter.TrackGapDip, _scale);
                     int trackH = NativeMethods.Scale(ReasoningSliderPainter.TrackHeightDip, _scale);
@@ -1323,7 +1313,7 @@ namespace DshSelect
                 }
 
                 // 场景模板 header + inline CRUD action buttons + Model-style dropdown selector
-                int tplHdrH = NativeMethods.Scale(26, _scale);
+                int tplHdrH = NativeMethods.Scale(24, _scale);
                 _templateHeaderRect = new Rectangle(cardX + inPad, yCursor, innerW, tplHdrH);
 
                 string curDraftForLayout;
@@ -1349,13 +1339,13 @@ namespace DshSelect
                 _tplAddBtnRect = new Rectangle(rightCursor - addW, yCursor, addW, tplHdrH);
 
                 yCursor += tplHdrH + NativeMethods.Scale(4, _scale);
-                int tplBtnH = NativeMethods.Scale(32, _scale);
+                int tplBtnH = NativeMethods.Scale(29, _scale);
                 _templateBtnRect = new Rectangle(cardX + inPad, yCursor, innerW, tplBtnH);
                 yCursor = _templateBtnRect.Bottom + NativeMethods.Scale(_tplEditMode != 0 ? 6 : 9, _scale);
 
                 if (_tplEditMode != 0)
                 {
-                    int edH = NativeMethods.Scale(32, _scale);
+                    int edH = NativeMethods.Scale(29, _scale);
                     int commitW = NativeMethods.Scale(44, _scale);
                     int cancelW = NativeMethods.Scale(50, _scale);
                     int edGap = NativeMethods.Scale(5, _scale);
@@ -1377,7 +1367,7 @@ namespace DshSelect
                     yCursor += edH + NativeMethods.Scale(7, _scale);
                 }
 
-                int btnH = NativeMethods.Scale(27, _scale);
+                int btnH = NativeMethods.Scale(24, _scale);
                 if (_tplEditMode == 0)
                 {
                     int saveW = NativeMethods.Scale(83, _scale);
@@ -1406,19 +1396,19 @@ namespace DshSelect
             }
             else
             {
-                int rowH = NativeMethods.Scale(44, _scale);
+                int rowH = NativeMethods.Scale(38, _scale);
                 LayoutSegmentedRight(cardX + cardW - inPad, contentTop, rowH, NativeMethods.Scale(186, _scale), _themeRects);
                 LayoutSegmentedRight(cardX + cardW - inPad, contentTop + rowH, rowH, NativeMethods.Scale(198, _scale), _maxCharRects);
 
                 int c2Y = contentTop + rowH * 2 + NativeMethods.Scale(12, _scale);
-                int btnH = NativeMethods.Scale(27, _scale);
+                int btnH = NativeMethods.Scale(24, _scale);
                 int saveW = NativeMethods.Scale(46, _scale);
                 int resetW = NativeMethods.Scale(72, _scale);
                 int hdrY = c2Y + NativeMethods.Scale(10, _scale);
                 _excludedSaveBtnRect = new Rectangle(cardX + cardW - inPad - saveW, hdrY, saveW, btnH);
                 _excludedResetBtnRect = new Rectangle(_excludedSaveBtnRect.X - NativeMethods.Scale(6, _scale) - resetW, hdrY, resetW, btnH);
 
-                _excludedFrameRect = new Rectangle(cardX + inPad, hdrY + btnH + NativeMethods.Scale(8, _scale), innerW, NativeMethods.Scale(138, _scale));
+                _excludedFrameRect = new Rectangle(cardX + inPad, hdrY + btnH + NativeMethods.Scale(8, _scale), innerW, NativeMethods.Scale(109, _scale));
                 int tbPadX = NativeMethods.Scale(10, _scale);
                 int tbPadY = NativeMethods.Scale(9, _scale);
                 _excludedBox.SetBounds(
@@ -1432,7 +1422,7 @@ namespace DshSelect
             if (_dropdownOpen)
             {
                 Rectangle anchor = (_dropdownKind == 0) ? _globalModelBtnRect : ((_dropdownKind == 1) ? _actionModelBtnRect : _templateBtnRect);
-                int rowH = NativeMethods.Scale(32, _scale);
+                int rowH = NativeMethods.Scale(28, _scale);
                 int maxRows = Math.Min(_dropdownKind == 2 ? 8 : 7, Math.Max(1, _dropdownRows.Count));
                 int ddH = maxRows * rowH + NativeMethods.Scale(6, _scale);
                 int ddGap = NativeMethods.Scale(4, _scale);
@@ -1466,7 +1456,7 @@ namespace DshSelect
 
         private void LayoutSegmentedRight(int rightX, int rowY, int rowH, int totalW, Rectangle[] outRects)
         {
-            int segH = NativeMethods.Scale(29, _scale);
+            int segH = NativeMethods.Scale(26, _scale);
             int pad = NativeMethods.Scale(2, _scale);
             int segX = rightX - totalW;
             int segY = rowY + (rowH - segH) / 2;
@@ -1490,7 +1480,7 @@ namespace DshSelect
             base.OnMouseWheel(e);
             if (_dropdownOpen)
             {
-                int rowH = NativeMethods.Scale(32, _scale);
+                int rowH = NativeMethods.Scale(28, _scale);
                 int maxScroll = Math.Max(0, _dropdownRows.Count * rowH - (_dropdownRect.Height - NativeMethods.Scale(6, _scale)));
                 if (maxScroll <= 0) return;
                 _dropdownScroll -= (e.Delta > 0 ? rowH : -rowH);
@@ -1559,7 +1549,7 @@ namespace DshSelect
             {
                 if (_dropdownRect.Contains(pt))
                 {
-                    int rowH = NativeMethods.Scale(32, _scale);
+                    int rowH = NativeMethods.Scale(28, _scale);
                     int idx = (pt.Y - _dropdownRect.Y - NativeMethods.Scale(3, _scale) + _dropdownScroll) / rowH;
                     if (idx >= 0 && idx < _dropdownRows.Count && !_dropdownRows[idx].IsHeader)
                     {
@@ -1728,7 +1718,7 @@ namespace DshSelect
             {
                 if (_dropdownRect.Contains(pt))
                 {
-                    int rowH = NativeMethods.Scale(32, _scale);
+                    int rowH = NativeMethods.Scale(28, _scale);
                     int idx = (pt.Y - _dropdownRect.Y - NativeMethods.Scale(3, _scale) + _dropdownScroll) / rowH;
                     if (idx >= 0 && idx < _dropdownRows.Count && !_dropdownRows[idx].IsHeader)
                     {
@@ -2202,7 +2192,7 @@ namespace DshSelect
         }
 
         private int TabBottom { get { return _tabRects[0].Bottom + NativeMethods.Scale(3, _scale); } }
-        private int ContentTop { get { return TabBottom + NativeMethods.Scale(12, _scale); } }
+        private int ContentTop { get { return TabBottom + NativeMethods.Scale(10, _scale); } }
 
         private void DrawCard(Graphics g, Rectangle rect)
         {
@@ -2226,12 +2216,12 @@ namespace DshSelect
                     bool selected = i == activeIdx;
                     if (_hoverTag == tagPrefix + i)
                         PixelIcons.Box(g, r, 7 * _scale, _palette.AccentSoft, Color.Empty);
-                    DrawCentered(g, labels[i], font, selected ? _palette.AccentBlue : _palette.TextSecondary, r, StringAlignment.Center);
+                    DrawCentered(g, labels[i], font, selected ? _palette.Accent : _palette.TextSecondary, r, StringAlignment.Center);
                     if (selected)
                     {
-                        int half = NativeMethods.Scale(27, _scale);
+                        int half = NativeMethods.Scale(23, _scale);
                         int mid = r.Left + r.Width / 2;
-                        using (var pen = new Pen(_palette.AccentTrackFill, 3 * _scale) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                        using (var pen = new Pen(_palette.AccentTrackFill, 2 * _scale) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                             g.DrawLine(pen, mid - half, TabBottom - _scale, mid + half, TabBottom - _scale);
                     }
                 }
@@ -2277,7 +2267,7 @@ namespace DshSelect
             int inset = NativeMethods.Scale(2, _scale);
             int thumbSz = rect.Height - inset * 2;
             int tx = checkedState ? (rect.Right - inset - thumbSz) : (rect.X + inset);
-            Color thumbCol = checkedState ? _palette.ActivePillFg : Color.White;
+            Color thumbCol = checkedState ? _palette.ActivePillFg : _palette.Surface;
             using (var tb = new SolidBrush(thumbCol))
             {
                 g.FillEllipse(tb, tx, rect.Y + inset, thumbSz, thumbSz);
@@ -2308,7 +2298,7 @@ namespace DshSelect
             }
             else if (primary)
             {
-                bg = hovered ? ThemePalette.Blend(_palette.ActivePillBg, Color.Black, .11f) : _palette.ActivePillBg;
+                bg = hovered ? ThemePalette.Blend(_palette.ActivePillBg, _palette.ActivePillFg, .15f) : _palette.ActivePillBg;
                 bd = _palette.ActivePillBg;
                 fg = _palette.ActivePillFg;
             }
@@ -2348,7 +2338,7 @@ namespace DshSelect
         {
             using (var gp = PixelIcons.CreateRoundedRect(rect, 7f * _scale))
             using (var bg = new SolidBrush(hovered ? _palette.HoverBg : _palette.Surface))
-            using (var pen = new Pen(open ? _palette.AccentBlue : _palette.Border, 1f))
+            using (var pen = new Pen(open ? _palette.Accent : _palette.Border, 1f))
             {
                 g.FillPath(bg, gp);
                 g.DrawPath(pen, gp);
@@ -2373,34 +2363,34 @@ namespace DshSelect
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             g.Clear(_palette.Surface);
             using (var bg = new SolidBrush(_palette.SurfaceSubtle))
-                g.FillRectangle(bg, 0, TabBottom, Width, Height - NativeMethods.Scale(58, _scale) - TabBottom);
+                g.FillRectangle(bg, 0, TabBottom, Width, Height - NativeMethods.Scale(48, _scale) - TabBottom);
 
-            int pad = NativeMethods.Scale(16, _scale);
-            int inPad = NativeMethods.Scale(16, _scale);
+            int pad = NativeMethods.Scale(13, _scale);
+            int inPad = NativeMethods.Scale(12, _scale);
             int cardX = pad;
             int cardW = Width - pad * 2;
-            int footH = NativeMethods.Scale(58, _scale);
+            int footH = NativeMethods.Scale(48, _scale);
             int footY = Height - footH;
             int contentTop = ContentTop;
 
             using (var tabFont = new Font(NativeMethods.UiFontName, 12.5f * _scale, FontStyle.Regular, GraphicsUnit.Pixel))
-            using (var rowFont = new Font(NativeMethods.UiFontName, 13.25f * _scale, FontStyle.Regular, GraphicsUnit.Pixel))
+            using (var rowFont = new Font(NativeMethods.UiFontName, 12.5f * _scale, FontStyle.Regular, GraphicsUnit.Pixel))
             using (var labelFont = new Font(NativeMethods.UiFontName, 12.5f * _scale, FontStyle.Regular, GraphicsUnit.Pixel))
             using (var valueFont = new Font(NativeMethods.UiFontName, 12.5f * _scale, FontStyle.Bold, GraphicsUnit.Pixel))
-            using (var subFont = new Font(NativeMethods.UiFontName, 12f * _scale, FontStyle.Regular, GraphicsUnit.Pixel))
+            using (var subFont = new Font(NativeMethods.UiFontName, 11.5f * _scale, FontStyle.Regular, GraphicsUnit.Pixel))
             using (var sepPen = new Pen(_palette.Separator, 1f))
             {
                 // Branded header
                 int whaleSz = NativeMethods.Scale(20, _scale);
-                int badge = NativeMethods.Scale(33, _scale);
+                int badge = NativeMethods.Scale(27, _scale);
                 var logo = new Rectangle(pad, (_headerRect.Height - badge) / 2, badge, badge);
                 PixelIcons.Box(g, logo, 10 * _scale, _palette.AccentSoft, Color.Empty);
                 PixelIcons.DrawWhale(g, new Rectangle(pad + (badge - whaleSz) / 2, (_headerRect.Height - whaleSz) / 2,
-                    whaleSz, whaleSz), _palette.AccentBlue, _palette.AccentTrackFill);
-                using (var heading = new Font(NativeMethods.UiFontName, 16 * _scale, FontStyle.Bold, GraphicsUnit.Pixel))
+                    whaleSz, whaleSz), _palette.Accent, _palette.AccentTrackFill);
+                using (var heading = new Font(NativeMethods.UiFontName, 14 * _scale, FontStyle.Bold, GraphicsUnit.Pixel))
                     DrawCentered(g, "划词工具", heading, _palette.TextPrimary, new RectangleF(logo.Right + 8 * _scale, 0,
                         Width / 2, _headerRect.Height), StringAlignment.Near);
 
@@ -2412,7 +2402,7 @@ namespace DshSelect
                         g.FillPath(br, gp);
                     }
                 }
-                int clsSz = NativeMethods.Scale(19, _scale);
+                int clsSz = NativeMethods.Scale(17, _scale);
                 PixelIcons.DrawClose(g, new Rectangle(_closeBtnRect.X + (_closeBtnRect.Width - clsSz) / 2, _closeBtnRect.Y + (_closeBtnRect.Height - clsSz) / 2, clsSz, clsSz),
                     _hoverTag == "close" ? _palette.PixelInk : _palette.PixelMuted);
                 g.DrawLine(sepPen, 0, TabBottom, Width, TabBottom);
@@ -2423,7 +2413,7 @@ namespace DshSelect
                 if (_activeTab == 0)
                 {
                     // Model and optional reasoning effort
-                    int c1H = _effortStops.Count > 0 ? NativeMethods.Scale(148, _scale) : NativeMethods.Scale(114, _scale);
+                    int c1H = _effortStops.Count > 0 ? NativeMethods.Scale(129, _scale) : NativeMethods.Scale(101, _scale);
                     var c1 = new Rectangle(cardX, contentTop, cardW, c1H);
                     DrawCard(g, c1);
 
@@ -2436,7 +2426,7 @@ namespace DshSelect
                         using (var gp = PixelIcons.CreateRoundedRect(_modelRefreshRect, 5f * _scale))
                         using (var br = new SolidBrush(_palette.HoverBg)) g.FillPath(br, gp);
                     }
-                    int rfSz = NativeMethods.Scale(18, _scale);
+                    int rfSz = NativeMethods.Scale(16, _scale);
                     PixelIcons.DrawRefresh(g, new Rectangle(_modelRefreshRect.X + (_modelRefreshRect.Width - rfSz) / 2, _modelRefreshRect.Y + (_modelRefreshRect.Height - rfSz) / 2, rfSz, rfSz),
                         _hoverTag == "refresh" ? _palette.PixelInk : _palette.PixelMuted);
 
@@ -2456,7 +2446,7 @@ namespace DshSelect
 
                     // Card 2: Trigger, Target, Font, Switches
                     int c2Y = contentTop + c1H + NativeMethods.Scale(10, _scale);
-                    int rowH = _effortStops.Count > 0 ? NativeMethods.Scale(44, _scale) : NativeMethods.Scale(45, _scale);
+                    int rowH = _effortStops.Count > 0 ? NativeMethods.Scale(38, _scale) : NativeMethods.Scale(39, _scale);
                     var c2 = new Rectangle(cardX, c2Y, cardW, rowH * 5);
                     DrawCard(g, c2);
 
@@ -2488,7 +2478,7 @@ namespace DshSelect
                     {
                         var hRect = new Rectangle(cardX, hintY, cardW, hintH);
                         PixelIcons.Box(g, hRect, 10 * _scale, _palette.AccentSoft, Color.Empty);
-                        int hLineH = NativeMethods.Scale(22, _scale);
+                        int hLineH = NativeMethods.Scale(19, _scale);
                         int hStartY = hRect.Y + (hRect.Height - hLineH * 2) / 2;
                         DrawCentered(g, "点击浮条右侧箭头，可临时切换模型和思考强度。", subFont, _palette.TextSecondary,
                             new RectangleF(hRect.X + inPad, hStartY, hRect.Width - inPad * 2, hLineH), StringAlignment.Near);
@@ -2506,7 +2496,7 @@ namespace DshSelect
                     DrawCard(g, new Rectangle(cardX, cardY, cardW, cardBottom - cardY));
 
                     var entry = GetActionEntry(_activeActionId);
-                    int row1H = NativeMethods.Scale(43, _scale);
+                    int row1H = NativeMethods.Scale(37, _scale);
                     DrawCentered(g, "在划词浮条中显示", rowFont, _palette.TextPrimary,
                         new RectangleF(cardX + inPad, cardY, NativeMethods.Scale(180, _scale), row1H),
                         StringAlignment.Near);
@@ -2541,13 +2531,13 @@ namespace DshSelect
                     bool confirmDel = activeTpl != null && IsDeleteConfirmActive(activeTpl.Id);
 
                     DrawCentered(g, "场景模板", labelFont, _palette.TextMuted,
-                        new RectangleF(_templateHeaderRect.X, _templateHeaderRect.Y, NativeMethods.Scale(58, _scale), _templateHeaderRect.Height),
+                        new RectangleF(_templateHeaderRect.X, _templateHeaderRect.Y, NativeMethods.Scale(65, _scale), _templateHeaderRect.Height),
                         StringAlignment.Near);
 
                     if (activeTpl == null && _tplEditMode == 0)
                     {
                         var badgeRect = new Rectangle(
-                            _templateHeaderRect.X + NativeMethods.Scale(56, _scale),
+                            _templateHeaderRect.X + NativeMethods.Scale(62, _scale),
                             _templateHeaderRect.Y + NativeMethods.Scale(2, _scale),
                             NativeMethods.Scale(46, _scale),
                             NativeMethods.Scale(16, _scale)
@@ -2604,7 +2594,7 @@ namespace DshSelect
                     {
                         using (var ngp = PixelIcons.CreateRoundedRect(_tplNameFrameRect, 7f * _scale))
                         using (var nbg = new SolidBrush(_palette.Surface))
-                        using (var npen = new Pen(_tplNameBox.Focused ? _palette.AccentBlue : _palette.Border, 1f))
+                        using (var npen = new Pen(_tplNameBox.Focused ? _palette.Accent : _palette.Border, 1f))
                         {
                             g.FillPath(nbg, ngp);
                             g.DrawPath(npen, ngp);
@@ -2625,8 +2615,8 @@ namespace DshSelect
                         DrawSmallButton(g, _tplCommitBtnRect, "保存", subFont, true, _hoverTag == "tplcommit");
                     }
 
-                    int promptHdrY = _promptFrameRect.Y - NativeMethods.Scale(33, _scale);
-                    int promptHdrH = NativeMethods.Scale(27, _scale);
+                    int promptHdrY = _promptFrameRect.Y - NativeMethods.Scale(30, _scale);
+                    int promptHdrH = NativeMethods.Scale(24, _scale);
                     DrawCentered(g, "系统提示词", labelFont, _palette.TextMuted,
                         new RectangleF(cardX + inPad, promptHdrY, NativeMethods.Scale(96, _scale), promptHdrH),
                         StringAlignment.Near);
@@ -2644,7 +2634,7 @@ namespace DshSelect
 
                     using (var gp = PixelIcons.CreateRoundedRect(_promptFrameRect, 7f * _scale))
                     using (var bg = new SolidBrush(_palette.SurfaceSubtle))
-                    using (var pen = new Pen(_promptBox.Focused ? _palette.AccentBlue : _palette.Border, 1f))
+                    using (var pen = new Pen(_promptBox.Focused ? _palette.Accent : _palette.Border, 1f))
                     {
                         g.FillPath(bg, gp);
                         g.DrawPath(pen, gp);
@@ -2652,7 +2642,7 @@ namespace DshSelect
                 }
                 else
                 {
-                    int rowH = NativeMethods.Scale(44, _scale);
+                    int rowH = NativeMethods.Scale(38, _scale);
                     DrawCard(g, new Rectangle(cardX, contentTop, cardW, rowH * 2));
                     DrawCentered(g, "外观主题", rowFont, _palette.TextPrimary, new RectangleF(cardX + inPad, contentTop, NativeMethods.Scale(120, _scale), rowH), StringAlignment.Near);
                     g.DrawLine(sepPen, cardX + inPad, contentTop + rowH, cardX + cardW - inPad, contentTop + rowH);
@@ -2664,7 +2654,7 @@ namespace DshSelect
                     DrawSegmented(g, _maxCharRects, new string[] { "2K", "4K", "8K", "16K" }, mcIdx, "maxc:", subFont);
 
                     int c2Y = contentTop + rowH * 2 + NativeMethods.Scale(12, _scale);
-                    int c2H = NativeMethods.Scale(230, _scale);
+                    int c2H = NativeMethods.Scale(193, _scale);
                     DrawCard(g, new Rectangle(cardX, c2Y, cardW, c2H));
                     DrawCentered(g, "排除应用", labelFont, _palette.TextMuted,
                         new RectangleF(cardX + inPad, _excludedSaveBtnRect.Y, NativeMethods.Scale(190, _scale), _excludedSaveBtnRect.Height),
@@ -2674,7 +2664,7 @@ namespace DshSelect
 
                     using (var gp = PixelIcons.CreateRoundedRect(_excludedFrameRect, 7f * _scale))
                     using (var bg = new SolidBrush(_palette.SurfaceSubtle))
-                    using (var pen = new Pen(_excludedBox.Focused ? _palette.AccentBlue : _palette.Border, 1f))
+                    using (var pen = new Pen(_excludedBox.Focused ? _palette.Accent : _palette.Border, 1f))
                     {
                         g.FillPath(bg, gp);
                         g.DrawPath(pen, gp);
@@ -2702,7 +2692,7 @@ namespace DshSelect
                 g.DrawLine(sepPen, 0, footY, Width, footY);
                 bool saved = _toastActive && _feedback == Feedback.Saved;
                 bool warning = _toastActive && _feedback == Feedback.Warning;
-                string footMsg = _toastActive ? (saved ? "✓ " : "") + _toastText : "自动保存 · 同步至 DSH";
+                string footMsg = _toastActive ? (saved ? "✓ " : warning ? "!  " : "") + _toastText : "自动同步至 DSH";
                 DrawCentered(g, footMsg, subFont, warning ? _palette.ErrorFg : saved ? _palette.SuccessFg : _palette.TextMuted,
                     new RectangleF(pad, footY, _previewBtnRect.X - pad - NativeMethods.Scale(8, _scale), footH),
                     StringAlignment.Near);
@@ -2748,7 +2738,7 @@ namespace DshSelect
                     g.SetClip(new Rectangle(_dropdownRect.X + 1, _dropdownRect.Y + 1, _dropdownRect.Width - 2, _dropdownRect.Height - 2));
                     try
                     {
-                        int rowH = NativeMethods.Scale(32, _scale);
+                        int rowH = NativeMethods.Scale(28, _scale);
                         int contentH = _dropdownRows.Count * rowH;
                         int viewH = _dropdownRect.Height - NativeMethods.Scale(6, _scale);
                         bool hasScroll = contentH > viewH;
@@ -2796,18 +2786,18 @@ namespace DshSelect
                             int chkSz = NativeMethods.Scale(16, _scale);
                             if (sel)
                             {
-                                PixelIcons.DrawCheck(g, new Rectangle(rr.Right - rightPad - chkSz + NativeMethods.Scale(2, _scale), rr.Y + (rr.Height - chkSz) / 2, chkSz, chkSz), _palette.AccentBlue);
+                                PixelIcons.DrawCheck(g, new Rectangle(rr.Right - rightPad - chkSz + NativeMethods.Scale(2, _scale), rr.Y + (rr.Height - chkSz) / 2, chkSz, chkSz), _palette.Accent);
                                 rightPad += chkSz + NativeMethods.Scale(4, _scale);
                             }
                             if (!string.IsNullOrEmpty(row.Badge))
                             {
                                 int bw = NativeMethods.Scale(row.Badge.Length >= 4 ? 58 : 46, _scale);
-                                DrawCentered(g, row.Badge, subFont, row.IsRestoreBuiltins ? _palette.AccentBlue : _palette.TextMuted,
+                                DrawCentered(g, row.Badge, subFont, row.IsRestoreBuiltins ? _palette.Accent : _palette.TextMuted,
                                     new RectangleF(rr.Right - rightPad - bw, rr.Y, bw, rr.Height), StringAlignment.Far);
                                 rightPad += bw + NativeMethods.Scale(4, _scale);
                             }
                             Color rowFg = row.IsRestoreBuiltins
-                                ? _palette.AccentBlue
+                                ? _palette.Accent
                                 : (sel ? _palette.TextPrimary : _palette.TextSecondary);
                             DrawCentered(g, row.Label, rowFont, rowFg,
                                 new RectangleF(rr.X + NativeMethods.Scale(8, _scale), rr.Y, Math.Max(40, rr.Width - rightPad - NativeMethods.Scale(8, _scale)), rr.Height),

@@ -91,7 +91,7 @@ namespace DshSelect
             SendJson(new Dictionary<string, object>
             {
                 { "type", "ready" },
-                { "version", "1.2.1" },
+                { "version", "1.2.3" },
                 { "pid", _ownPid }
             });
             TrimIfIdle();

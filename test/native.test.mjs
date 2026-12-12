@@ -53,6 +53,7 @@ test("native Windows helper", {
     const checks = fileURLToPath(new URL("./NativeChecks.cs", import.meta.url));
     await compileNative(exe, ["/main:DshSelect.NativeChecks", checks]);
     const run = (args) => promisify(execFile)(exe, args, { windowsHide: true, timeout: 15000 });
+    await t.test("monochrome menu layout, hover and submenu clicks at four DPI scales", () => run(["menus"]));
     await t.test("embedded templates, partial output, cancellation and clipboard guards", () => run(["window"]));
     await t.test("preview stays idle while waiting and batches streaming updates", () => run(["render"]));
     await t.test("Windows UI Automation reads selections and excludes carets and passwords", () => run(["selection"]));

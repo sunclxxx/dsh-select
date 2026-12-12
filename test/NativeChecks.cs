@@ -42,6 +42,11 @@ namespace DshSelect
                     CheckSteadyPreview();
                     return 0;
                 }
+                if (args.Length == 1 && args[0] == "menus")
+                {
+                    CheckMenus();
+                    return 0;
+                }
                 if (args.Length == 1 && args[0] == "window")
                 {
                     CheckTemplates();
@@ -292,6 +297,54 @@ namespace DshSelect
             finally { NativeMethods.CloseClipboard(); }
             Check(!ClipboardHelper.TrySnapshot(owner, new List<ClipboardHelper.ClipSlot>(), out sequence), "skip unsupported format");
             Check(NativeMethods.IsClipboardFormatAvailable(privateFormat), "private format survived");
+        }
+
+        private static void CheckMenus()
+        {
+            foreach (bool dark in new[] { false, true })
+            {
+                var palette = new ThemePalette(dark);
+                foreach (var field in typeof(ThemePalette).GetFields().Where(f => f.FieldType == typeof(Color)))
+                {
+                    var color = (Color)field.GetValue(palette);
+                    Check(color.R == color.G && color.G == color.B, "non-neutral theme color " + field.Name);
+                }
+                foreach (float scale in new[] { 1f, 1.25f, 1.5f, 2f })
+                using (var font = new Font(NativeMethods.UiFontName, 13 * scale, GraphicsUnit.Pixel))
+                using (var menu = new ContextMenuStrip())
+                {
+                    var renderer = new MenuRenderer(palette, scale);
+                    var history = new MenuEntry("问答记录", "history", "32 轮");
+                    var context = new MenuEntry("补充语境…", "context");
+                    var templates = new MenuEntry("切换模板", "templates");
+                    var active = new MenuEntry("A&B") { Checked = true };
+                    var other = new MenuEntry(new string('文', 60));
+                    bool clicked = false;
+                    other.Click += (s, e) => clicked = true;
+                    templates.DropDownItems.AddRange(new ToolStripItem[] { active, other });
+                    menu.Items.AddRange(new ToolStripItem[] { history, context, new ToolStripSeparator(), templates });
+                    renderer.Apply(menu, font);
+                    menu.Size = menu.GetPreferredSize(Size.Empty);
+                    Check(!menu.ShowImageMargin && !menu.ShowCheckMargin && history.ReserveIcon, "single shared icon column");
+                    Check(history.DetailWidth > 0 && menu.Width <= 190 * scale && menu.Region != null, "compact menu and turn count");
+                    Check(templates.DropDown.Renderer == renderer && other.ReserveIcon && other.ToolTipText == other.Label,
+                        "submenu uses the same renderer and preserves long names");
+                    Check(active.Checked && active.AccessibleName == "A&B", "active option with literal ampersand");
+                    context.Select();
+                    using (var image = new Bitmap(menu.Width, menu.Height))
+                    {
+                        menu.DrawToBitmap(image, menu.ClientRectangle);
+                        int y = context.Bounds.Top + context.Height / 2;
+                        foreach (int x in new[] { 2, menu.Width - 3 })
+                            Check(image.GetPixel(x, y).ToArgb() == palette.Surface.ToArgb(), "inset highlight");
+                        Check(image.GetPixel((int)(9 * scale), y).ToArgb() == palette.HoverBg.ToArgb(), "neutral highlight");
+                    }
+                    other.PerformClick();
+                    Check(clicked, "submenu click");
+                    renderer.Apply(menu, font, (int)(380 * scale));
+                    Check(menu.MinimumSize.Width == (int)(380 * scale), "workspace menu follows the field");
+                }
+            }
         }
 
         private static void CheckTemplates()

@@ -402,7 +402,15 @@ namespace DshSelect
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
-        public static extern int SetWindowTheme(IntPtr hWnd, string pszSubAppName, string pszSubIdList);
+        private static extern int SetWindowTheme(IntPtr hWnd, string pszSubAppName, string pszSubIdList);
+
+        public static void ApplyTextTheme(TextBoxBase input, ThemePalette palette)
+        {
+            if (input == null || input.IsDisposed || !input.IsHandleCreated || palette == null) return;
+            try { SetWindowTheme(input.Handle, palette.Dark ? "DarkMode_Explorer" : "Explorer", null); }
+            catch (EntryPointNotFoundException) { }
+            catch (DllNotFoundException) { }
+        }
 
         public static void EnableDpiAwareness()
         {

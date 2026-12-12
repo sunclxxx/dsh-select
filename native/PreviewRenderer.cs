@@ -77,7 +77,7 @@ namespace DshSelect
                     using (var canvas = new Bitmap(raw.Width + 24, raw.Height + 24, PixelFormat.Format32bppArgb))
                     using (var g = Graphics.FromImage(canvas))
                     {
-                        g.Clear(dark ? Color.FromArgb(14, 14, 18) : Color.FromArgb(242, 243, 247));
+                        g.Clear(dark ? Color.FromArgb(18, 18, 18) : Color.FromArgb(246, 246, 246));
                         g.DrawImage(raw, 12, 12);
                         canvas.Save(Path.Combine(outDir, "capsule_" + mode + ".png"), ImageFormat.Png);
                     }
@@ -86,7 +86,7 @@ namespace DshSelect
                     using (var canvas = new Bitmap(rawExp.Width + 24, rawExp.Height + 24, PixelFormat.Format32bppArgb))
                     using (var g = Graphics.FromImage(canvas))
                     {
-                        g.Clear(dark ? Color.FromArgb(14, 14, 18) : Color.FromArgb(242, 243, 247));
+                        g.Clear(dark ? Color.FromArgb(18, 18, 18) : Color.FromArgb(246, 246, 246));
                         g.DrawImage(rawExp, 12, 12);
                         canvas.Save(Path.Combine(outDir, "capsule_expanded_" + mode + ".png"), ImageFormat.Png);
                     }
@@ -339,6 +339,23 @@ namespace DshSelect
                 };
             };
             _captureMenu = menu => {
+                if (name == "options")
+                {
+                    foreach (ToolStripItem item in menu.Items)
+                    {
+                        var branch = item as ToolStripMenuItem;
+                        if (branch == null || !branch.HasDropDownItems) continue;
+                        var child = branch.DropDown;
+                        child.Size = child.GetPreferredSize(Size.Empty);
+                        using (var shot = new Bitmap(child.Width, child.Height))
+                        {
+                            child.DrawToBitmap(shot, child.ClientRectangle);
+                            string key = ((MenuEntry)item).Icon;
+                            shot.Save(Path.Combine(directory, "submenu_" + key + "_" + theme + ".png"), ImageFormat.Png);
+                        }
+                    }
+                    menu.Items[1].Select();
+                }
                 menu.Size = menu.GetPreferredSize(Size.Empty);
                 using (var image = new Bitmap(menu.Width, menu.Height))
                 {
@@ -347,6 +364,17 @@ namespace DshSelect
                 }
             };
             name = "options"; ShowOptions();
+            name = "suggest"; ShowSuggestions();
+            if (_actionId == "optimize")
+            {
+                _config.Modes["faithful"] = "严格保真";
+                _config.Modes["polish"] = "轻度润色";
+                _config.Modes["standard"] = "标准优化";
+                _config.Modes["structure"] = "深度重构";
+                _config.Modes["shorten"] = "极简压缩";
+                _config.Modes["review"] = "需求检查";
+                name = "modes"; ShowModes();
+            }
             name = "context"; EditContext();
             name = "save"; RequestSave();
             ChooseWorkspace(new Dictionary<string, object> { { "workspaces", new object[] {

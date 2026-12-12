@@ -157,15 +157,15 @@ namespace DshSelect
             _scale = NativeMethods.GetDpiScale(IsHandleCreated ? Handle : IntPtr.Zero);
             _shadowPad = NativeMethods.Scale(10, _scale);
 
-            int pillH = NativeMethods.Scale(42, _scale);
-            int padLeft = NativeMethods.Scale(11, _scale);
+            int pillH = NativeMethods.Scale(35, _scale);
+            int padLeft = NativeMethods.Scale(9, _scale);
             int padRight = NativeMethods.Scale(5, _scale);
             int whaleW = NativeMethods.Scale(20, _scale);
-            int divGap = NativeMethods.Scale(11, _scale);
-            int btnW = NativeMethods.Scale(32, _scale);
-            int btnH = NativeMethods.Scale(32, _scale);
-            int btnGap = NativeMethods.Scale(5, _scale);
-            int expandW = NativeMethods.Scale(32, _scale);
+            int divGap = NativeMethods.Scale(9, _scale);
+            int btnW = NativeMethods.Scale(28, _scale);
+            int btnH = NativeMethods.Scale(28, _scale);
+            int btnGap = NativeMethods.Scale(3, _scale);
+            int expandW = NativeMethods.Scale(26, _scale);
 
             _actionRects.Clear();
             int curX = _shadowPad + padLeft + whaleW + divGap;
@@ -178,7 +178,7 @@ namespace DshSelect
             }
 
             // Right hairline divider + ">" expand button
-            curX += NativeMethods.Scale(5, _scale);
+            curX += NativeMethods.Scale(4, _scale);
             _expandRect = new Rectangle(curX, btnY, expandW, btnH);
             curX += expandW + padRight;
 
@@ -394,13 +394,13 @@ namespace DshSelect
                 float radius = _pillRect.Height / 2f;
 
                 // Soft multi-layer translucent shadow around true capsule silhouette
-                int[] shadowAlpha = _palette.Dark ? new[] { 24, 18, 12, 7 } : new[] { 16, 12, 8, 4 };
+                int[] shadowAlpha = _palette.Dark ? new[] { 22, 16, 11, 6 } : new[] { 11, 9, 5, 3 };
                 for (int s = shadowAlpha.Length - 1; s >= 0; s--)
                 {
                     float spread = (s + 1) * 1.4f * _scale;
                     var sr = new RectangleF(
                         _pillRect.X - spread * 0.5f,
-                        _pillRect.Y + (s + 1) * 0.85f * _scale,
+                        _pillRect.Y + (s + 1) * 0.62f * _scale,
                         _pillRect.Width + spread,
                         _pillRect.Height + spread * 0.6f
                     );
@@ -424,23 +424,23 @@ namespace DshSelect
                 // Keep the plugin mark distinct from the clickable actions.
                 int whaleSize = NativeMethods.Scale(20, _scale);
                 var whaleRect = new Rectangle(
-                    _pillRect.X + NativeMethods.Scale(10, _scale),
+                    _pillRect.X + NativeMethods.Scale(8, _scale),
                     _pillRect.Y + (_pillRect.Height - whaleSize) / 2,
                     whaleSize,
                     whaleSize
                 );
-                PixelIcons.DrawWhale(g, whaleRect, _palette.AccentBlue, _palette.AccentTrackFill);
+                PixelIcons.DrawWhale(g, whaleRect, _palette.Accent, _palette.AccentTrackFill);
 
                 // Subtle vertical hairline divider after whale
-                int div1X = whaleRect.Right + NativeMethods.Scale(6, _scale);
-                int divPad = NativeMethods.Scale(10, _scale);
+                int div1X = whaleRect.Right + NativeMethods.Scale(5, _scale);
+                int divPad = NativeMethods.Scale(9, _scale);
                 using (var sepPen = new Pen(_palette.Separator, 1f))
                 {
                     g.DrawLine(sepPen, div1X, _pillRect.Y + divPad, div1X, _pillRect.Bottom - divPad);
                 }
 
                 // Custom icons keep the same hit area as built-in actions.
-                int iconSz = NativeMethods.Scale(20, _scale);
+                int iconSz = NativeMethods.Scale(18, _scale);
                 for (int i = 0; i < _actionRects.Count && i < _config.Actions.Count; i++)
                 {
                     var r = _actionRects[i];
@@ -456,7 +456,7 @@ namespace DshSelect
 
                     var ir = new Rectangle(r.X + (r.Width - iconSz) / 2, r.Y + (r.Height - iconSz) / 2, iconSz, iconSz);
                     var item = _config.Actions[i];
-                    Color ink = hovered ? _palette.AccentBlue : _palette.TextSecondary;
+                    Color ink = hovered ? _palette.Accent : _palette.TextSecondary;
                     if (!string.IsNullOrEmpty(item.Icon))
                     {
                         using (var brush = new SolidBrush(ink))
@@ -484,7 +484,7 @@ namespace DshSelect
                         g.FillPath(hb, hp);
                     }
                 }
-                int chevSz = NativeMethods.Scale(17, _scale);
+                int chevSz = NativeMethods.Scale(15, _scale);
                 var chevRect = new Rectangle(
                     _expandRect.X + (_expandRect.Width - chevSz) / 2,
                     _expandRect.Y + (_expandRect.Height - chevSz) / 2,

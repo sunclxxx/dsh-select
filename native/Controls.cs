@@ -46,30 +46,60 @@ namespace DshSelect
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(Parent == null ? t.Surface : Parent.BackColor);
             Color fill = Primary ? t.ActivePillBg : Soft ? t.AccentSoft : t.Surface;
-            Color ink = Primary ? t.ActivePillFg : Soft ? t.AccentBlue : ForeColor;
+            Color ink = Primary ? t.ActivePillFg : Soft ? t.Accent : ForeColor;
             if (!Enabled && !Caption) { fill = t.SurfaceSubtle; ink = t.TextMuted; }
-            if (hover) fill = Primary ? ThemePalette.Blend(fill, Color.Black, _pressed ? .2f : .11f)
-                : Soft ? ThemePalette.Blend(fill, t.AccentBlue, _pressed ? .2f : .1f) : _pressed ? t.AccentSoft : t.HoverBg;
-            PixelIcons.Box(g, ClientRectangle, 8 * scale, fill, focus ? t.AccentBlue : Outline ? t.Border : Color.Empty);
+            if (hover) fill = Primary ? ThemePalette.Blend(fill, t.ActivePillFg, _pressed ? .2f : .11f)
+                : Soft ? ThemePalette.Blend(fill, t.Accent, _pressed ? .2f : .1f) : _pressed ? t.AccentSoft : t.HoverBg;
+            PixelIcons.Box(g, ClientRectangle, 7 * scale, fill, focus ? t.Accent : Outline ? t.Border : Color.Empty);
             if (focus && Primary)
                 PixelIcons.Box(g, Rectangle.Inflate(ClientRectangle, -3, -3), 5 * scale, Color.Empty, ink);
 
-            var flags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter |
-                TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
-            int sz = NativeMethods.Scale(IconOnly ? 19 : 16, scale);
-            int gap = NativeMethods.Scale(5, scale);
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            int sz = NativeMethods.Scale(IconOnly ? 17 : 15, scale);
+            int gap = NativeMethods.Scale(4, scale);
             int iconW = string.IsNullOrEmpty(Icon) ? 0 : sz + gap;
             int arrowW = Dropdown ? sz : 0;
             int textW = IconOnly ? 0 : Math.Max(0, Math.Min(Width - 2 * gap - iconW - arrowW,
-                TextRenderer.MeasureText(g, Text, Font, new Size(32767, 32767), flags & ~TextFormatFlags.EndEllipsis).Width + 2));
+                (int)Math.Ceiling(g.MeasureString(Text, Font, int.MaxValue, StringFormat.GenericTypographic).Width) + 2));
             if (LeftAligned) textW = Math.Max(0, Width - arrowW - iconW - 4 * gap);
             int x = IconOnly ? (Width - sz) / 2 : (Width - iconW - arrowW - textW) / 2;
             if (iconW > 0)
                 PixelIcons.Glyph(g, Icon, new Rectangle(x, (Height - sz) / 2, sz, sz), ink);
             if (textW > 0)
-                TextRenderer.DrawText(g, Text, Font, new Rectangle(x + iconW, 0, textW, Height), ink, flags);
+            {
+                using (var brush = new SolidBrush(ink))
+                using (var format = new StringFormat(StringFormat.GenericTypographic) {
+                    LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter,
+                    FormatFlags = StringFormatFlags.NoWrap })
+                    g.DrawString(Text, Font, brush, new RectangleF(x + iconW, 0, textW, Height), format);
+            }
             if (Dropdown)
                 PixelIcons.DrawChevronDown(g, new Rectangle(x + iconW + textW, (Height - sz) / 2, sz, sz), ink);
+        }
+    }
+
+    // Keep the WinForms menu navigation, focus handling, mnemonics and submenu lifetime.
+    // Draw each complete row ourselves so the icon and check use the same leading slot.
+    internal sealed class MenuEntry : ToolStripMenuItem
+    {
+        public readonly string Label, Icon, Detail;
+        public bool ReserveIcon;
+        public int DetailWidth;
+
+        public MenuEntry(string label, string icon = "", string detail = "")
+            : base(label.Replace("&", "&&"))
+        {
+            Label = label;
+            Icon = icon;
+            Detail = detail ?? "";
+            AccessibleName = label + (Detail.Length == 0 ? "" : " " + Detail);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var renderer = Owner == null ? null : Owner.Renderer as MenuRenderer;
+            if (renderer == null) base.OnPaint(e);
+            else renderer.DrawRow(e.Graphics, this);
         }
     }
 
@@ -77,39 +107,135 @@ namespace DshSelect
     {
         private readonly ThemePalette _theme;
         private readonly float _scale;
-        public MenuRenderer(ThemePalette theme, float scale) { _theme = theme; _scale = scale; }
-        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e) { e.Graphics.Clear(_theme.Surface); }
-        protected override void OnRenderImageMargin(ToolStripRenderEventArgs e) { }
+        private int Px(int dip) { return NativeMethods.Scale(dip, _scale); }
+
+        public MenuRenderer(ThemePalette theme, float scale)
+        {
+            _theme = theme;
+            _scale = scale;
+            RoundedEdges = false;
+        }
+
+        public void Apply(ToolStripDropDown menu, Font font, int minimum = 0)
+        {
+            menu.SuspendLayout();
+            try
+            {
+                var previous = menu.Renderer as MenuRenderer;
+                if (previous != null) menu.SizeChanged -= previous.RoundMenu;
+                menu.Renderer = this;
+                menu.Font = font;
+                menu.BackColor = _theme.Surface;
+                menu.DropShadowEnabled = true;
+                menu.ShowItemToolTips = true;
+                var list = menu as ToolStripDropDownMenu;
+                if (list != null) { list.ShowImageMargin = false; list.ShowCheckMargin = false; }
+                int width = Px(178);
+                bool icons = minimum > 0;
+                foreach (ToolStripItem option in menu.Items)
+                {
+                    var item = option as MenuEntry;
+                    if (item == null) continue;
+                    icons |= item.Checked || item.Icon.Length > 0;
+                    var flags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
+                    var unbounded = new Size(32767, 32767);
+                    int text = TextRenderer.MeasureText(item.Label, font, unbounded, flags).Width;
+                    int detail = item.Detail.Length == 0 ? 0 : TextRenderer.MeasureText(item.Detail, font, unbounded, flags).Width;
+                    item.DetailWidth = Math.Min(Px(96), detail);
+                    int right = item.HasDropDownItems ? Px(32) : Px(13);
+                    int needed = Px(42) + text + right + (detail > 0 ? item.DetailWidth + Px(6) : 0);
+                    if (needed > Px(360) || detail > item.DetailWidth) item.ToolTipText = item.AccessibleName;
+                    width = Math.Max(width, needed);
+                    if (item.HasDropDownItems) Apply(item.DropDown, font);
+                }
+                width = Math.Max(minimum, Math.Min(width, Px(360)));
+                menu.MinimumSize = Size.Empty;
+                menu.MaximumSize = new Size(width, 0);
+                menu.MinimumSize = new Size(width, 0);
+                foreach (ToolStripItem item in menu.Items)
+                {
+                    var entry = item as MenuEntry;
+                    if (entry != null) entry.ReserveIcon = icons;
+                    item.AutoSize = false;
+                    item.Padding = Padding.Empty;
+                    item.Margin = new Padding(0, item == menu.Items[0] ? Px(3) : 0, 0,
+                        item == menu.Items[menu.Items.Count - 1] ? Px(3) : 0);
+                    item.Size = new Size(width, Px(item is ToolStripSeparator ? 9 : 28));
+                }
+                menu.SizeChanged -= RoundMenu;
+                menu.SizeChanged += RoundMenu;
+            }
+            finally { menu.ResumeLayout(true); }
+            RoundMenu(menu, EventArgs.Empty);
+        }
+
+        private void RoundMenu(object sender, EventArgs args)
+        {
+            var menu = (ToolStripDropDown)sender;
+            if (menu.Width <= 1 || menu.Height <= 1) return;
+            using (var path = PixelIcons.CreateRoundedRect(menu.ClientRectangle, Px(11)))
+                menu.Region = new Region(path);
+        }
+
+        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
+        {
+            e.Graphics.Clear(_theme.Surface);
+        }
+
         protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
         {
-            using (var pen = new Pen(_theme.Border))
-                e.Graphics.DrawRectangle(pen, 0, 0, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1);
-        }
-        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
-        {
-            if (!e.Item.Selected && !e.Item.Pressed) return;
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            PixelIcons.Box(e.Graphics, new Rectangle(3, 1, e.Item.Width - 6, e.Item.Height - 2),
-                7 * _scale, _theme.AccentSoft, Color.Empty);
+            PixelIcons.Box(e.Graphics, e.ToolStrip.ClientRectangle, Px(11), Color.Empty, _theme.Border);
         }
-        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
-        {
-            e.TextColor = !e.Item.Enabled ? _theme.TextMuted : e.Item.Selected ? _theme.AccentBlue : _theme.TextPrimary;
-            base.OnRenderItemText(e);
-        }
-        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
-        {
-            PixelIcons.DrawCheck(e.Graphics, e.ImageRectangle, _theme.AccentBlue);
-        }
-        protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
-        {
-            e.ArrowColor = _theme.TextSecondary;
-            base.OnRenderArrow(e);
-        }
+
         protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
         {
             using (var line = new Pen(_theme.Separator))
-                e.Graphics.DrawLine(line, 8, e.Item.Height / 2, e.Item.Width - 8, e.Item.Height / 2);
+                e.Graphics.DrawLine(line, Px(12), e.Item.Height / 2, e.Item.Width - Px(12), e.Item.Height / 2);
+        }
+
+        public void DrawRow(Graphics g, MenuEntry item)
+        {
+            var state = g.Save();
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            int w = item.Width, h = item.Height;
+            bool active = item.Enabled && (item.Selected || item.Pressed);
+            var ink = item.Enabled ? _theme.TextPrimary : _theme.TextMuted;
+            if (active) PixelIcons.Box(g, new Rectangle(Px(5), 0, w - Px(10), h), Px(7), _theme.HoverBg, Color.Empty);
+            int icon = Px(16), left = Px(13), end = w - left;
+            string key = item.Checked ? "check" : item.Icon;
+            if (item.ReserveIcon || key.Length > 0)
+            {
+                PixelIcons.Glyph(g, key, new Rectangle(left, (h - icon) / 2, icon, icon),
+                    active || item.Checked ? ink : _theme.TextSecondary);
+                left += icon + Px(8);
+            }
+            if (item.HasDropDownItems)
+            {
+                int arrow = Px(14);
+                PixelIcons.DrawChevronRight(g, new Rectangle(end - arrow, (h - arrow) / 2, arrow, arrow), _theme.TextMuted);
+                end -= arrow + Px(5);
+            }
+            using (var format = new StringFormat(StringFormat.GenericTypographic) {
+                Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center,
+                Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
+            {
+                if (item.Detail.Length > 0)
+                {
+                    using (var small = new Font(item.Font.FontFamily, 11 * _scale, GraphicsUnit.Pixel))
+                    using (var muted = new SolidBrush(_theme.TextMuted))
+                    {
+                        format.Alignment = StringAlignment.Far;
+                        g.DrawString(item.Detail, small, muted, new RectangleF(end - item.DetailWidth, 0, item.DetailWidth, h), format);
+                        format.Alignment = StringAlignment.Near;
+                        end -= item.DetailWidth + Px(6);
+                    }
+                }
+                using (var text = new SolidBrush(ink))
+                    g.DrawString(item.Label, item.Font, text, new RectangleF(left, 0, Math.Max(1, end - left), h), format);
+            }
+            g.Restore(state);
         }
     }
 
@@ -261,8 +387,8 @@ namespace DshSelect
     internal static class ReasoningSliderPainter
     {
         public const int TrackHeightDip = 24;
-        public const int ReadoutHeightDip = 32;
-        public const int TrackGapDip = 4;
+        public const int ReadoutHeightDip = 26;
+        public const int TrackGapDip = 2;
 
         public static float GetStopX(RectangleF trackRect, int count, int index)
         {
@@ -417,16 +543,16 @@ namespace DshSelect
             bool locked = count <= 1;
             activeIdx = Math.Max(0, Math.Min(count - 1, activeIdx));
             string tier = count == 0 ? "不支持调节" : (locked ? "固定 · " : "") + stops[activeIdx].Label;
-            using (var label = new Font(NativeMethods.UiFontName, 13 * scale, FontStyle.Regular, GraphicsUnit.Pixel))
-            using (var value = new Font(NativeMethods.UiFontName, 12 * scale, FontStyle.Bold, GraphicsUnit.Pixel))
+            using (var label = new Font(NativeMethods.UiFontName, 12.5f * scale, FontStyle.Regular, GraphicsUnit.Pixel))
+            using (var value = new Font(NativeMethods.UiFontName, 11.5f * scale, FontStyle.Bold, GraphicsUnit.Pixel))
             using (var ink = new SolidBrush(palette.TextPrimary))
             using (var sf = new StringFormat { LineAlignment = StringAlignment.Center })
             {
                 g.DrawString("思考强度", label, ink, readoutRect, sf);
                 float width = Math.Min(readoutRect.Width / 2f, g.MeasureString(tier, value).Width + 18 * scale);
-                var tag = new RectangleF(readoutRect.Right - width, readoutRect.Y + readoutRect.Height / 2f - 12 * scale, width, 24 * scale);
+                var tag = new RectangleF(readoutRect.Right - width, readoutRect.Y + readoutRect.Height / 2f - 10 * scale, width, 20 * scale);
                 PixelIcons.Box(g, tag, 7 * scale, locked ? palette.HoverBg : palette.AccentSoft, Color.Empty);
-                DrawCenteredText(g, tier, value, locked ? palette.TextSecondary : palette.AccentBlue, tag, scale);
+                DrawCenteredText(g, tier, value, locked ? palette.TextSecondary : palette.Accent, tag, scale);
             }
             if (trackRect.IsEmpty || count == 0) return;
 
@@ -436,7 +562,7 @@ namespace DshSelect
             float x = locked ? (EffortLabels.IsOffLike(stops[0].Id) ? x0 : x1)
                 : animThumbX >= 0 ? Math.Max(x0, Math.Min(x1, animThumbX)) : GetStopX(trackRect, count, activeIdx);
             Color accent = locked ? palette.SliderDotUnfilled : palette.AccentTrackFill;
-            using (var rail = new Pen(palette.SliderTrackBg, 4 * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            using (var rail = new Pen(palette.SliderTrackBg, 3 * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round })
             {
                 g.DrawLine(rail, x0, y, x1, y);
                 rail.Color = accent;
@@ -445,15 +571,15 @@ namespace DshSelect
             for (int i = 0; i < count && !locked; ++i)
             {
                 float at = GetStopX(trackRect, count, i);
-                float size = (i == hoverIdx ? 4.5f : 3f) * scale;
+                float size = (i == hoverIdx ? 3.75f : 2.5f) * scale;
                 using (var brush = new SolidBrush(at <= x || i == hoverIdx ? accent : palette.SliderDotUnfilled))
                     g.FillEllipse(brush, at - size, y - size, size * 2, size * 2);
             }
-            float r = (7f + (dragging ? 1f : pressAmount)) * scale;
+            float r = (6f + (dragging ? 1f : pressAmount)) * scale;
             var knob = new RectangleF(x - r, y - r, r * 2, r * 2);
             using (var shadow = new SolidBrush(Color.FromArgb(32, accent)))
             using (var fill = new SolidBrush(palette.Surface))
-            using (var outline = new Pen(accent, 2.6f * scale))
+            using (var outline = new Pen(accent, 2.2f * scale))
             {
                 g.FillEllipse(shadow, RectangleF.Inflate(knob, 3 * scale, 3 * scale));
                 g.FillEllipse(fill, knob);
