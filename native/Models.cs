@@ -243,7 +243,6 @@ namespace DshSelect
 
     internal sealed partial class HelperConfig
     {
-        public bool Enabled = true;
         public string TriggerMode = "auto"; // auto | ctrl | alt
         public string DshThemeMode = "system"; // system | dark | light
         public string Provider = "";
@@ -523,7 +522,6 @@ namespace DshSelect
             if (dict == null) return;
             ReadWorkflowSettings(dict);
             object v;
-            if (dict.TryGetValue("enabled", out v) && v is bool) Enabled = (bool)v;
             if (dict.TryGetValue("triggerMode", out v) && v is string)
             {
                 string tm = ((string)v).Trim().ToLowerInvariant();

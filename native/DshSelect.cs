@@ -91,7 +91,7 @@ namespace DshSelect
             SendJson(new Dictionary<string, object>
             {
                 { "type", "ready" },
-                { "version", "1.2.5" },
+                { "version", "1.2.6" },
                 { "pid", _ownPid }
             });
             TrimIfIdle();
@@ -401,7 +401,7 @@ namespace DshSelect
                 if (!_mouseDownTracking) return;
                 _mouseDownTracking = false;
 
-                if (!_hasHostConfig || trigger.Length == 0 || !_config.Enabled || _config.Actions.Count == 0) return;
+                if (!_hasHostConfig || trigger.Length == 0 || _config.Actions.Count == 0) return;
                 string required = _config.TriggerMode;
                 AppRule rule;
                 if (_config.Rules.Count > 0 && _config.Rules.TryGetValue(NativeMethods.GetProcessNameForWindow(_downFgHwnd), out rule)
@@ -538,7 +538,7 @@ namespace DshSelect
 
         private void RunShortcut(string action)
         {
-            if (!_config.HotkeysEnabled || !_hasHostConfig || !_config.Enabled || _isShuttingDown) return;
+            if (!_config.HotkeysEnabled || !_hasHostConfig || _isShuttingDown) return;
             IntPtr fg = NativeMethods.GetForegroundWindow();
             var cursor = Cursor.Position;
             var pt = new NativeMethods.POINT { X = cursor.X, Y = cursor.Y };
@@ -785,11 +785,6 @@ namespace DshSelect
                 _hasHostConfig = true;
                 var failed = _shortcuts.Apply(_config);
                 SendJson(new Dictionary<string, object> { { "type", "shortcutStatus" }, { "failures", failed } });
-                if (!_config.Enabled)
-                {
-                    _toolbar.HideAndWipe();
-                    TrimIfIdle();
-                }
                 ApplyThemeToAllWindows();
                 return;
             }

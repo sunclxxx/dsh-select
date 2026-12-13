@@ -14,6 +14,7 @@ const {
   DEFAULT_PROMPTS,
   LEGACY_DEFAULT_PROMPTS,
   PROMPT_TEMPLATES,
+  TRANSLATE_TARGETS,
   buildActionRequest,
   filterReasoningEfforts,
   findPromptTemplate,
@@ -421,14 +422,8 @@ const mockCtx = {
 
 apply(mockCtx, { spawnHelper: createMockChild, requestIdleMs: 250 });
 await new Promise((r) => setTimeout(r, 30));
-assert.equal(trayDescriptor.id, "dsh-select");
-assert.equal(trayDescriptor.zh, "划词工具");
-assert.equal(trayDescriptor.read(), true);
-assert.throws(() => trayDescriptor.set("off"), /Invalid desktop switch/);
-await trayDescriptor.set(false);
-assert.equal(trayDescriptor.read(), false);
-await trayDescriptor.set(true);
-assert.equal(trayDescriptor.read(), true);
+assert.equal(trayDescriptor, undefined, "no secondary tray switch for global selection");
+assert.equal(spawnCount, 1, "one helper per active plugin");
 assert.ok(registeredRoute && registeredRoute.path === "/dsh-select/api");
 assert.ok(mockHelperChild, "Helper process should auto-start when enabled");
 
@@ -438,6 +433,7 @@ const readyModels = helperSentLines.find((m) => m.type === "models");
 assert.ok(readyConfig && readyConfig.actions.length === 3);
 assert.ok(readyConfig.actionConfigs && readyConfig.actionConfigs.translate && readyConfig.defaultPrompts);
 assert.equal(readyConfig.fastMode, true);
+assert.ok(!Object.hasOwn(readyConfig, "enabled"), "no second enable flag on the native pipe");
 assert.ok(readyModels && readyModels.catalog.groups.length === 2);
 // Ensure upstream "default" reasoning effort was stripped in pushed catalog
 const pushedReasoner = readyModels.catalog.groups[0].models.find((m) => m.id === "deepseek-reasoner");
@@ -696,7 +692,7 @@ assert.equal(prevRes.data.delivered, true);
 assert.equal(helperSentLines.at(-1).type, "preview");
 assert.equal(helperSentLines.at(-1).action, "optimize");
 
-// Update model to third-party WorkBuddy model + disable & re-enable helper cleanly
+// Changing models or sending a stale master switch cannot change the plugin lifecycle.
 const saveRes = await invokeApi("POST", "/settings", {
   provider: "workbuddy",
   model: "claude-sonnet-4"
@@ -705,12 +701,20 @@ assert.equal(saveRes.status, 200);
 assert.equal(loadSettings().provider, "workbuddy");
 assert.equal(loadSettings().model, "claude-sonnet-4");
 
-const disableRes = await invokeApi("POST", "/settings", { enabled: false });
-assert.equal(disableRes.data.runtime.helperRunning, false);
-assert.equal(helperSentLines.at(-1).type, "shutdown");
-
-const enableRes = await invokeApi("POST", "/settings", { enabled: true });
-assert.equal(enableRes.data.runtime.helperRunning, true);
+const activeHelper = mockHelperChild;
+for (const enabled of [false, true]) {
+  const legacy = await invokeApi("POST", "/settings", { enabled, translateTarget: "ja" });
+  assert.equal(legacy.data.runtime.helperReady, true);
+  assert.equal(legacy.data.settings.translateTarget, "ja");
+  assert.ok(!Object.hasOwn(legacy.data.settings, "enabled"));
+  assert.ok(!Object.hasOwn(JSON.parse(fs.readFileSync(getSettingsFilePath(), "utf8")), "enabled"));
+  assert.equal(mockHelperChild, activeHelper);
+}
+mockHelperChild.stdout.write(JSON.stringify({ type: "updateSettings", patch: { enabled: false, translateTarget: "auto" } }) + "\n");
+await new Promise(setImmediate);
+assert.equal(loadSettings().translateTarget, "auto");
+assert.equal(activeHelper.killed, false);
+assert.equal((await invokeApi("POST", "/preview", { action: "translate" })).data.delivered, true);
 const beforeRestart = mockHelperChild;
 let finishShutdown;
 shutdownBarrier = new Promise((resolve) => { finishShutdown = resolve; });
@@ -1103,7 +1107,7 @@ assert.equal(latestConfigPush.actionConfigs.optimize.templateId, "custom");
             defaults: {
               prompts: DEFAULT_PROMPTS,
               templates: PROMPT_TEMPLATES,
-              translateTargets: Object.values(TRANSLATE_TARGETS_FOR_TEST),
+              translateTargets: Object.values(TRANSLATE_TARGETS),
               actions: [
                 { id: "translate", labelZh: "翻译", labelEn: "Translate" },
                 { id: "explain", labelZh: "解释", labelEn: "Explain" },
@@ -1125,16 +1129,12 @@ assert.equal(latestConfigPush.actionConfigs.optimize.templateId, "custom");
           json: async () => ({
             ok: true,
             settings: structuredClone(apiSettings),
-            runtime: { supported: true, helperRunning: true, helperPid: 12345 }
+            runtime: { supported: true, helperRunning: true, helperReady: true, helperPid: 12345 }
           })
         };
       }
       return { ok: true, json: async () => ({ ok: true }) };
     }
-  };
-  // Use same translateTargets shape as host /state
-  const TRANSLATE_TARGETS_FOR_TEST = {
-    auto: { id: "auto", labelZh: "智能中英互译", labelEn: "Auto" }
   };
 
   vm.runInNewContext(clientCode, uiSandbox);
@@ -1322,6 +1322,18 @@ assert.equal(latestConfigPush.actionConfigs.optimize.templateId, "custom");
   assert.equal(updatedSliders[0].props["aria-valuenow"], 1);
   assert.equal(findAll(updatedSliders[0], (n) => n.props?.className?.includes("dsel-effort-fill")).length, 1, "idx>0 must render left fill");
 
+  assert.ok(!textOf(rootTree).includes("启用全局划词"));
+  assert.ok(textOf(rootTree).includes("全局划词运行中"));
+  assert.equal(findAll(rootTree, n => n.type === "button" && textOf(n) === "重启监听")[0].props.disabled, false);
+  const targetPicker = () => findAll(rootTree, n => n.type === "select" && n.props["aria-label"] === "翻译目标语言")[0];
+  assert.deepEqual(findAll(targetPicker(), n => n.type === "option").map(textOf), ["智能中英互译", "简体中文", "英文", "日文"]);
+  assert.match(textOf(rootTree), /中文译为英文，其他语言译为简体中文/);
+  assert.match(css, /\.dsel-select\s*\{[^}]*white-space:\s*nowrap/);
+  targetPicker().props.onChange({ target: { value: "ja" } });
+  await new Promise(setImmediate);
+  assert.equal(apiSettings.translateTarget, "ja");
+  assert.equal(targetPicker().props.value, "ja");
+  assert.ok(!textOf(rootTree).includes("中文译为英文，其他语言译为简体中文"));
   const tabs = () => findAll(rootTree, n => n.props?.role === "tab");
   const visiblePages = () => findAll(rootTree, n => n.props?.role === "tabpanel" && !n.props.hidden);
   assert.deepEqual(tabs().map(textOf), ["基础设置", "AI 功能", "规则与排除"]);
@@ -1691,7 +1703,7 @@ assert.equal([...helperSentLines].reverse().find((m) => m.type === "config").dsh
             defaults: {
               prompts: DEFAULT_PROMPTS,
               templates: PROMPT_TEMPLATES,
-              translateTargets: [{ id: "auto", labelZh: "智能中英互译", labelEn: "Auto" }],
+              translateTargets: Object.values(TRANSLATE_TARGETS),
               actions: [
                 { id: "translate", labelZh: "翻译", labelEn: "Translate" },
                 { id: "explain", labelZh: "解释", labelEn: "Explain" },

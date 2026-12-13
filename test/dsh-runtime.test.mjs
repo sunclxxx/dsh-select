@@ -26,6 +26,56 @@ function findDshPackage() {
 }
 
 const pkg = findDshPackage();
+test("Cordis alone starts and stops one helper per activation, even after a legacy opt-out", {
+  skip: pkg ? false : "No local DSH SDK found", timeout: 10000
+}, async (t) => {
+  const { Context } = await import(pathToFileURL(createRequire(pkg).resolve("@deepseek-ai/cordis")));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-select-lifecycle-"));
+  const previousHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = tmp;
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previousHome;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+  const ctx = new Context();
+  const file = path.join(tmp, "dsh-select", "settings.json");
+  const legacy = JSON.stringify({ enabled: false, triggerMode: "ctrl", actions: { explain: { enabled: false } } });
+  fs.mkdirSync(path.dirname(file));
+  fs.writeFileSync(file, legacy);
+  let spawns = 0;
+  for (let activation = 1; activation <= 2; activation++) {
+    const frames = [];
+    const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), pid: activation });
+    child.stdin.on("data", line => {
+      const message = JSON.parse(line);
+      frames.push(message);
+      if (message.type === "shutdown") child.emit("exit", 0);
+    });
+    const plugin = ctx.plugin(host => apply(host, { spawnHelper() {
+      spawns++;
+      setImmediate(() => child.stdout.write(JSON.stringify({ type: "ready" }) + "\n"));
+      return child;
+    } }));
+    try {
+      await plugin;
+      await new Promise(setImmediate);
+      assert.equal(spawns, activation);
+      const config = frames.find(msg => msg.type === "config");
+      assert.equal(config.triggerMode, "ctrl");
+      assert.equal(config.hotkeysEnabled, false);
+      assert.equal(config.actionConfigs.explain.enabled, false);
+      assert.ok(!Object.hasOwn(config, "enabled"));
+    } finally {
+      await plugin.dispose();
+      child.stdout.end();
+    }
+    assert.equal(frames.filter(m => m.type === "shutdown").length, 1);
+    assert.equal(child.stdin.writableEnded, true);
+    assert.equal(fs.readFileSync(file, "utf8"), legacy, "loading never rewrites personal settings");
+  }
+});
+
 test("three selection actions through installed Cordis and DSH LlmRuntime", {
   skip: pkg ? false : "No local DSH SDK found", timeout: 10000
 }, async (t) => {

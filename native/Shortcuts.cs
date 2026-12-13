@@ -86,7 +86,7 @@ namespace DshSelect
         {
             Dispose();
             var failures = new List<string>();
-            if (!config.Enabled || !config.HotkeysEnabled) return failures;
+            if (!config.HotkeysEnabled) return failures;
             int id = 2100;
             foreach (var pair in config.Shortcuts)
             {
