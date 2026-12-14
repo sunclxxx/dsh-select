@@ -19,7 +19,7 @@ namespace DshSelect
         private readonly Action<string, string, string> _onPersistModel;
         private readonly Action _onOpenSettings;
         private readonly Action<RunModelOverride> _onWarmRoute;
-        private readonly MiniTooltipForm _miniTip;
+        private bool _saveFailed;
 
         private ThemePalette _palette;
         private ModelCatalogCache _catalog;
@@ -118,7 +118,6 @@ namespace DshSelect
             _onPersistModel = onPersistModel;
             _onOpenSettings = onOpenSettings;
             _onWarmRoute = onWarmRoute;
-            _miniTip = new MiniTooltipForm(palette);
 
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
@@ -197,7 +196,6 @@ namespace DshSelect
                 _sliderVelX = 0f;
                 _sliderPressAnim = 0f;
                 _sliderLastStamp = 0;
-                _miniTip.HideTip();
                 _hoverKind = 0;
                 _hoverIndex = -1;
             }
@@ -209,7 +207,6 @@ namespace DshSelect
             {
                 try { if (_fadeTimer != null) { _fadeTimer.Stop(); _fadeTimer.Dispose(); } } catch { }
                 try { if (_sliderAnimTimer != null) { _sliderAnimTimer.Stop(); _sliderAnimTimer.Dispose(); } } catch { }
-                try { _miniTip.HideTip(); _miniTip.Dispose(); } catch { }
             }
             base.Dispose(disposing);
         }
@@ -267,12 +264,14 @@ namespace DshSelect
         {
             if (_onlyThisTime) return;
             ResetForNewSelection(config);
-            if (Visible) _miniTip.ShowTip("保存失败，已恢复原设置", new Point(Left + Width / 2, Bottom), _palette);
+            _saveFailed = true;
+            Invalidate();
         }
 
         public void ResetForNewSelection(HelperConfig config)
         {
             _onlyThisTime = true;
+            _saveFailed = false;
             _hasExplicitSelection = false;
             _modelListOpen = false;
             _listScrollOffset = 0;
@@ -619,29 +618,6 @@ namespace DshSelect
                 _hoverKind = nextKind;
                 _hoverIndex = nextIdx;
                 Cursor = nextKind != 0 ? Cursors.Hand : Cursors.Default;
-                if (nextKind == 5 && Visible && IsHandleCreated)
-                {
-                    Point tipAnchor = PointToScreen(new Point(
-                        _settingsBtnRect.X + _settingsBtnRect.Width / 2,
-                        _settingsBtnRect.Bottom + NativeMethods.Scale(4, _scale)
-                    ));
-                    _miniTip.ShowTip("设置", tipAnchor, _palette);
-                }
-                else if (nextKind == 1 && !_modelListOpen && Visible && IsHandleCreated)
-                {
-                    string route = string.IsNullOrEmpty(_selModel) ? "跟随 DSH 默认" : "当前模型";
-                    var anchor = PointToScreen(new Point(_modelBtnRect.Left + _modelBtnRect.Width / 2, _modelBtnRect.Bottom));
-                    _miniTip.ShowTip(route + " · 点击切换", anchor, _palette);
-                }
-                else if (nextKind == 3 && nextIdx >= 0 && nextIdx < _effortChips.Count && nextIdx != GetActiveEffortIndex() && Visible && IsHandleCreated)
-                {
-                    Point tipAnchor = PointToScreen(ReasoningSliderPainter.GetStopTipAnchorClient(_sliderTrackRect, _effortChips.Count, nextIdx, _scale));
-                    _miniTip.ShowTip(_effortChips[nextIdx].Label, tipAnchor, _palette);
-                }
-                else
-                {
-                    _miniTip.HideTip();
-                }
                 Invalidate();
             }
         }
@@ -680,7 +656,6 @@ namespace DshSelect
         {
             base.OnMouseLeave(e);
             if (_sliderPointerDown || _draggingSlider) return;
-            _miniTip.HideTip();
             if (_hoverKind != 0)
             {
                 _hoverKind = 0;
@@ -694,7 +669,6 @@ namespace DshSelect
         {
             base.OnMouseDown(e);
             if (e.Button != MouseButtons.Left) return;
-            _miniTip.HideTip();
 
             if (_settingsBtnRect.Contains(e.Location))
             {
@@ -723,6 +697,7 @@ namespace DshSelect
                 if (idx >= 0 && idx < _listRows.Count && !_listRows[idx].IsHeader)
                 {
                     var row = _listRows[idx];
+                    _saveFailed = false;
                     _selProvider = row.IsFollowDefault ? "" : row.Provider;
                     _selModel = row.IsFollowDefault ? "" : row.ModelId;
                     _selEffort = "";
@@ -752,6 +727,7 @@ namespace DshSelect
             if (_effortChips.Count > 1 && _sliderHitRect.Contains(e.Location))
             {
                 int sIdx = MapClientXToEffortIndex(e.Location.X);
+                _saveFailed = false;
                 bool clickedNearCurrent = (sIdx == GetActiveEffortIndex());
                 _sliderPointerDown = true;
                 _sliderDownPt = e.Location;
@@ -773,6 +749,7 @@ namespace DshSelect
 
             if (_onlyOnceRect.Contains(e.Location))
             {
+                _saveFailed = false;
                 _onlyThisTime = !_onlyThisTime;
                 if (!_onlyThisTime && _hasExplicitSelection)
                 {
@@ -980,8 +957,8 @@ namespace DshSelect
                 var cbTextRect = new RectangleF(boxRect.Right + NativeMethods.Scale(7, _scale), _onlyOnceRect.Y, NativeMethods.Scale(80, _scale), _onlyOnceRect.Height);
                 DrawCenteredString(g, "仅本次使用", itemFont, _palette.TextPrimary, cbTextRect, StringAlignment.Near);
 
-                string hint = _onlyThisTime ? "保留默认设置" : "更新默认设置";
-                DrawCenteredString(g, hint, subFont, _palette.TextMuted, _onlyOnceRect, StringAlignment.Far);
+                string hint = _saveFailed ? "保存失败，已恢复" : _onlyThisTime ? "保留默认设置" : "更新默认设置";
+                DrawCenteredString(g, hint, subFont, _saveFailed ? _palette.ErrorFg : _palette.TextMuted, _onlyOnceRect, StringAlignment.Far);
             }
         }
 

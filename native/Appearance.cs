@@ -28,8 +28,6 @@ namespace DshSelect
         public readonly Color SuccessFg;
         public readonly Color ErrorFg;
         public readonly Color CodeFg;
-        public readonly Color TooltipBg;
-        public readonly Color TooltipFg;
         public readonly Color Accent;
         public readonly Color AccentTrackFill;
         public readonly Color SwitchOff;
@@ -55,8 +53,6 @@ namespace DshSelect
             SuccessFg = TextSecondary;
             ErrorFg = TextPrimary;
             CodeFg = TextSecondary;
-            TooltipBg = ActivePillBg;
-            TooltipFg = ActivePillFg;
             PixelInk = TextPrimary;
             PixelMid = TextSecondary;
             PixelMuted = TextMuted;

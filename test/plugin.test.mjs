@@ -1296,9 +1296,12 @@ assert.equal(latestConfigPush.actionConfigs.optimize.templateId, "custom");
   assert.ok(textOf(rootTree).includes("重启 DSH 服务"));
   assert.ok(textOf(rootTree).includes("0 ms"));
   const chooser = findAll(rootTree, n => n.props?.className?.includes("dsel-model"))[0];
-  assert.ok(findAll(chooser, n => n.type === "option" && n.props.title === "deepseek-reasoner")
+  assert.ok(findAll(chooser, n => n.type === "option" && n.props["aria-description"] === "deepseek-reasoner")
     .some(n => textOf(n) === "DeepSeek Reasoner"), "model ID available without repeating the name");
 
+  assert.equal(findAll(rootTree, n => n.props?.title != null).length, 0, "controls do not open redundant browser tooltips");
+  assert.ok(textOf(rootTree).includes("12345"), "helper PID is available in diagnostics");
+  assert.ok(textOf(rootTree).includes("保存到对话"));
   // The centered model picker is part of the effort slider. The leftmost stop has no fill.
   const sliders = findAll(rootTree, (n) => n.props?.role === "slider");
   assert.equal(sliders.length, 1);
@@ -1516,7 +1519,7 @@ assert.equal(latestConfigPush.actionConfigs.optimize.templateId, "custom");
   findAll(wfEditor(), n => n.type === "textarea")[0].props.onChange({ target: { value: "提取大纲" } });
   const customModel = () => findAll(wfEditor(), n => n.type === "select" && n.props["aria-label"] === "选择模型")[0];
   const chooseModel = id => {
-    const value = id ? findAll(customModel(), n => n.type === "option" && n.props.title === id)[0].props.value : "";
+    const value = id ? findAll(customModel(), n => n.type === "option" && n.props.value && JSON.parse(n.props.value)[1] === id)[0].props.value : "";
     customModel().props.onChange({ target: { value } });
   };
   const policy = value => findAll(wfEditor(), n => n.type === "select" && n.props["aria-label"] === "响应策略")[0]
@@ -1861,6 +1864,14 @@ assert.equal([...helperSentLines].reverse().find((m) => m.type === "config").dsh
 
   // Pointer click on slider preserves glide (no dsel-effort-dragging) and commits stop
   const sliderTrack = findAll2(tree2, (n) => n.props?.role === "slider")[0];
+  const readout = () => textOf2(findAll2(tree2, n => n.props?.className === "dsel-effort-tier")[0]);
+  sliderTrack.props.onPointerMove({ clientX: 267 });
+  assert.equal(readout(), "关闭 → 高", "hover previews the target in the existing readout");
+  assert.equal(findAll2(tree2, n => n.props?.role === "slider")[0].props["aria-valuetext"], "关闭");
+  assert.equal(findAll2(tree2, n => n.props?.className === "dsel-effort-tooltip").length, 0);
+  assert.equal(apiSettings2.reasoningEffort, "off");
+  sliderTrack.props.onPointerLeave();
+  assert.equal(readout(), "关闭");
   sliderTrack.props.onPointerDown({ button: 0, clientX: 267, preventDefault() {} });
   const wrapAfterDown = findAll2(tree2, (n) => n.props?.className?.includes("dsel-effort-slider"))[0];
   assert.equal(wrapAfterDown.props.className.includes("dsel-effort-dragging"), false, "Click down without move must preserve CSS glide");
@@ -1868,7 +1879,7 @@ assert.equal([...helperSentLines].reverse().find((m) => m.type === "config").dsh
   await new Promise((r) => setTimeout(r, 25));
   assert.equal(apiSettings2.reasoningEffort, "high");
 
-  // Pointer move >= 3px activates dsel-effort-dragging and pointerup clears hoverIdx & tooltip
+  // Pointer move >= 3px activates dsel-effort-dragging and pointerup clears the inline preview
   const sliderTrack2 = findAll2(tree2, (n) => n.props?.role === "slider")[0];
   sliderTrack2.props.onPointerDown({ button: 0, clientX: 267, preventDefault() {} });
   for (const fn of winListeners2.pointermove || []) fn({ clientX: 140 });
@@ -1877,7 +1888,7 @@ assert.equal([...helperSentLines].reverse().find((m) => m.type === "config").dsh
   for (const fn of winListeners2.pointerup || []) fn({ clientX: 140 });
   await new Promise((r) => setTimeout(r, 25));
   assert.equal(apiSettings2.reasoningEffort, "low");
-  assert.equal(findAll2(tree2, (n) => n.props?.className === "dsel-effort-tooltip").length, 0, "pointerup must clear hoverIdx tooltip");
+  assert.equal(readout(), "低", "pointerup restores the committed label");
 
   // A canceled gesture should not write a new setting.
   const cancelTrack = findAll2(tree2, n => n.props?.role === "slider")[0];
@@ -1894,6 +1905,8 @@ assert.equal([...helperSentLines].reverse().find((m) => m.type === "config").dsh
   await new Promise((r) => setTimeout(r, 25));
   const alertEl = findAll2(tree2, (n) => n.props?.role === "alert")[0];
   assert.ok(alertEl && textOf2(alertEl).includes("模拟保存失败"));
+  const heading = findAll2(tree2, n => n.type === "header")[0];
+  assert.ok(textOf2(heading).includes("模拟保存失败"), "errors stay in the heading, clear of the action buttons");
   const dismissBtn = findAll2(alertEl, (n) => n.props?.className === "dsel-notice-close")[0];
   assert.ok(dismissBtn);
   dismissBtn.props.onClick();

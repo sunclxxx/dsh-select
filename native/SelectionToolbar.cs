@@ -66,7 +66,7 @@ namespace DshSelect
             _onWarmRoute = onWarmRoute;
             _palette = new ThemePalette(config.ResolveDarkMode());
 
-            _miniTip = new MiniTooltipForm(_palette);
+            _miniTip = new MiniTooltipForm();
             _drawer = new ModelQuickPanelForm(_palette, catalog, () => RenderLayered(), onPersistModel, onOpenSettings, onWarmRoute);
 
             FormBorderStyle = FormBorderStyle.None;
@@ -288,20 +288,20 @@ namespace DshSelect
 
             if (_hoverSlot == 100)
             {
-                tip = _drawerOpen ? "收起模型设置" : "切换模型与思考强度";
+                tip = _drawerOpen ? "收起模型设置" : "模型与思考强度";
                 target = _expandRect;
             }
             else if (_hoverSlot >= 0 && _hoverSlot < _config.Actions.Count && _hoverSlot < _actionRects.Count)
             {
                 tip = _config.Actions[_hoverSlot].Label;
-                if (_selectionTruncated) tip += "（仅处理选区开头）";
+                if (_selectionTruncated) tip = "仅处理开头 · " + tip;
                 target = _actionRects[_hoverSlot];
             }
 
             if (!string.IsNullOrEmpty(tip) && !target.IsEmpty)
             {
-                var anchor = new Point(Left + target.X + target.Width / 2, Top + _pillRect.Bottom + NativeMethods.Scale(5, _scale));
-                _miniTip.ShowTip(tip, anchor, _palette);
+                var slot = new Rectangle(Left + target.X, Top + _pillRect.Top, target.Width, _pillRect.Height);
+                _miniTip.ShowTip(tip, slot, _drawer.Visible ? _drawer.Bounds : Rectangle.Empty, _palette, _scale);
             }
         }
 

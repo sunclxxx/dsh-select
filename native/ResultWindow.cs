@@ -15,7 +15,6 @@ namespace DshSelect
     {
         private readonly Action<ResultWindowForm> _onRefreshRequested;
         private readonly Action<ResultWindowForm> _onClosedAndWiped;
-        private readonly MiniTooltipForm _miniTip;
 
         private HelperConfig _config;
         private ThemePalette _palette;
@@ -83,7 +82,6 @@ namespace DshSelect
             _onRefreshRequested = onRefreshRequested;
             _onClosedAndWiped = onClosedAndWiped;
             _palette = new ThemePalette(config.ResolveDarkMode());
-            _miniTip = new MiniTooltipForm(_palette);
 
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
@@ -281,7 +279,6 @@ namespace DshSelect
             base.OnResizeBegin(e);
             _inSizeMove = true;
             _sizeBeforeSizeMove = Size;
-            _miniTip.HideTip();
             UpdateSizeLimitsForCurrentScreen();
         }
 
@@ -341,15 +338,6 @@ namespace DshSelect
             }
         }
 
-        protected override void OnDeactivate(EventArgs e)
-        {
-            base.OnDeactivate(e);
-            // Only hide hover tooltip on passive deactivation.
-            // Unpinned dismissal is driven strictly by real outside mouse clicks (WH_MOUSE_LL) or Esc key,
-            // so hovering tooltips or passive OS focus events can NEVER accidentally close the window.
-            _miniTip.HideTip();
-        }
-
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
@@ -363,7 +351,6 @@ namespace DshSelect
         {
             if (e.Button == MouseButtons.Left)
             {
-                _miniTip.HideTip();
                 NativeMethods.ReleaseCapture();
                 NativeMethods.SendMessage(Handle, NativeMethods.WM_NCLBUTTONDOWN, new IntPtr(NativeMethods.HTCAPTION), IntPtr.Zero);
             }
@@ -468,7 +455,7 @@ namespace DshSelect
             _allowAutoShrinkOnce = hadContentBefore && !_userResized;
             _isStreaming = true;
             _stopped = false;
-            _status = "";
+            Status("");
             UpdateCommands();
             _isError = false;
             _errorMessage = null;
@@ -675,24 +662,11 @@ namespace DshSelect
                 _hoveredFooterBtn = idx;
                 _footerPanel.Cursor = idx >= 0 ? Cursors.Hand : Cursors.Default;
                 _footerPanel.Invalidate();
-
-                if (idx >= 0)
-                {
-                    Rectangle r = idx == 0 ? _copyRect : (idx == 1 ? _refreshRect : _pinRect);
-                    string tip = idx == 0 ? (_copiedFeedback ? "已复制" : "复制") : (idx == 1 ? "重新生成这一轮" : (_isPinned ? "取消固定" : "固定"));
-                    Point anchor = _footerPanel.PointToScreen(new Point(r.X + r.Width / 2, r.Bottom + NativeMethods.Scale(4, _scale)));
-                    _miniTip.ShowTip(tip, anchor, _palette);
-                }
-                else
-                {
-                    _miniTip.HideTip();
-                }
             }
         }
 
         private void FooterPanel_MouseLeave(object sender, EventArgs e)
         {
-            _miniTip.HideTip();
             if (_hoveredFooterBtn != -1)
             {
                 _hoveredFooterBtn = -1;
@@ -704,7 +678,6 @@ namespace DshSelect
         private void FooterPanel_MouseDown(object sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
-            _miniTip.HideTip();
             int idx = HitTestFooterButton(e.Location);
             if (idx == 0)
             {
@@ -747,12 +720,22 @@ namespace DshSelect
                 whaleSize
             );
             PixelIcons.DrawWhale(g, whaleRect, _palette.Accent, _palette.AccentTrackFill);
-            if (SelectionTruncated || !string.IsNullOrEmpty(_status))
+            int left = whaleRect.Right + Px(6);
+            var label = new Rectangle(left, 0, Math.Max(0, _copyRect.Left - left - Px(6)), _footerPanel.Height);
+            var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+            string status = (SelectionTruncated ? "仅选区开头  " : "") + _status;
+            if (status.Length > 0)
+                TextRenderer.DrawText(g, status, _commandsFont, label, _palette.TextMuted, flags | TextFormatFlags.EndEllipsis);
+
+            // Use free space beside the icons without covering or moving the status.
+            if (_hoveredFooterBtn >= 0)
             {
-                int left = whaleRect.Right + NativeMethods.Scale(6, _scale);
-                var label = new Rectangle(left, 0, Math.Max(0, _copyRect.Left - left), _footerPanel.Height);
-                TextRenderer.DrawText(g, (SelectionTruncated ? "仅选区开头  " : "") + _status, _commandsFont, label, _palette.TextMuted,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+                string action = _hoveredFooterBtn == 0 ? (_copiedFeedback ? "已复制" : "复制")
+                    : _hoveredFooterBtn == 1 ? "重新生成" : _isPinned ? "取消置顶" : "置顶";
+                int used = TextRenderer.MeasureText(g, status, _commandsFont, Size.Empty, flags).Width;
+                int needed = TextRenderer.MeasureText(g, action, _commandsFont, Size.Empty, flags).Width;
+                if (used + Px(8) + needed <= label.Width)
+                    TextRenderer.DrawText(g, action, _commandsFont, label, _palette.TextSecondary, flags | TextFormatFlags.Right);
             }
 
             int iconSz = NativeMethods.Scale(16, _scale);
@@ -846,7 +829,6 @@ namespace DshSelect
                     DisposeConversation();
                     try { _renderTimer.Stop(); _renderTimer.Dispose(); } catch { }
                     try { _copyFeedbackTimer.Stop(); _copyFeedbackTimer.Dispose(); } catch { }
-                    try { _miniTip.HideTip(); _miniTip.Dispose(); } catch { }
                     _isStreaming = false;
                     _sourceText = null;
                     _errorMessage = null;
@@ -881,7 +863,6 @@ namespace DshSelect
 
             try { _renderTimer.Stop(); _renderTimer.Dispose(); } catch { }
             try { _copyFeedbackTimer.Stop(); _copyFeedbackTimer.Dispose(); } catch { }
-            try { _miniTip.HideTip(); _miniTip.Dispose(); } catch { }
 
             _isStreaming = false;
             _sourceText = null;

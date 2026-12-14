@@ -428,8 +428,25 @@ namespace DshSelect
                     menu.Size = menu.GetPreferredSize(Size.Empty);
                     Check(!menu.ShowImageMargin && !menu.ShowCheckMargin && history.ReserveIcon, "single shared icon column");
                     Check(history.DetailWidth > 0 && menu.Width <= 190 * scale && menu.Region != null, "compact menu and turn count");
-                    Check(templates.DropDown.Renderer == renderer && other.ReserveIcon && other.ToolTipText == other.Label,
-                        "submenu uses the same renderer and preserves long names");
+                    Check(templates.DropDown.Renderer == renderer && other.ReserveIcon && other.AccessibleName == other.Label,
+                        "submenu uses the same renderer and preserves accessible names");
+                    Check(!menu.ShowItemToolTips && !templates.DropDown.ShowItemToolTips, "no system popups on long menu entries");
+                    using (var label = MiniTooltipForm.RenderLabel("翻译", palette, scale, 320))
+                    using (var longLabel = MiniTooltipForm.RenderLabel("仅处理开头\r\n" + other.Label, palette, scale, 160))
+                    {
+                        Check(longLabel.Width <= 160 && label.Height == longLabel.Height, "icon labels stay on one line");
+                        Check(label.GetPixel(0, 0).A == 0, "rounded transparent label corners");
+                        Check(label.GetPixel((int)(9 * scale), label.Height / 2).ToArgb() == palette.Surface.ToArgb(),
+                            "label follows the current theme surface");
+                        var area = new Rectangle(-800, 0, 800, 600);
+                        var edge = new Rectangle(-35, 560, 32, 35);
+                        var bounds = MiniTooltipForm.LabelBounds(edge, Rectangle.Empty, area, longLabel.Size, scale);
+                        Check(area.Contains(bounds) && bounds.Bottom < edge.Top, "label flips at the lower screen edge");
+                        var slot = new Rectangle(-800, 100, 32, 35);
+                        var drawer = new Rectangle(-800, 140, 240, 150);
+                        bounds = MiniTooltipForm.LabelBounds(slot, drawer, area, longLabel.Size, scale);
+                        Check(!bounds.IsEmpty && area.Contains(bounds) && !bounds.IntersectsWith(drawer), "label avoids the model drawer");
+                    }
                     Check(active.Checked && active.AccessibleName == "A&B", "active option with literal ampersand");
                     context.Select();
                     using (var image = new Bitmap(menu.Width, menu.Height))
@@ -490,7 +507,9 @@ namespace DshSelect
                 win.CompleteTurn(done);
                 Check(win.TurnCount == 2, "two turns");
                 var controls = win.Controls.OfType<Panel>().SelectMany(p => p.Controls.OfType<Button>());
-                Check(controls.Any(b => b.Text == "保存到 DSH") && controls.Any(b => b.Text == "追问"), "window commands");
+                Check(controls.Any(b => b.Text == "保存到对话") && controls.Any(b => b.Text == "追问"), "window commands");
+                var save = controls.Single(b => b.Text == "保存到对话");
+                Check(save.AccessibleDescription.Contains("工作区"), "workspace destination is accessible");
                 win.Connect(replies.Add, new ModelCatalogCache(), new SelectionOrigin(), "demo.exe");
                 int normal = win.Width;
                 foreach (var width in new[] { win.MinimumSize.Width, normal, normal + 200 })
@@ -515,16 +534,19 @@ namespace DshSelect
                 foreach (bool confirm in new[] { false, true })
                 {
                     win.RequestSave();
+                    Check(!save.Enabled && save.Text == "保存中…", "pending save feedback");
                     Check(replies.Count == 1 && (string)replies[0]["type"] == "workspaces" && !replies[0].ContainsKey("turns"), "query workspaces without text");
                     replies.Clear();
                     using (var check = new System.Windows.Forms.Timer { Interval = 40 })
                     {
                         check.Tick += (s, e) => {
-                            var dialog = Application.OpenForms.Cast<Form>().FirstOrDefault(f => f.Text == "保存对话到 DSH");
+                            var dialog = Application.OpenForms.Cast<Form>().FirstOrDefault(f => f.Text == "保存到对话");
                             if (dialog == null) return;
                             check.Stop();
+                            Check(dialog.Controls.OfType<Label>().Any(l => l.Text.Contains("DSH 工作区") && l.Text.Contains("2 轮")),
+                                "save destination and scope in the confirmation dialog");
                             var button = dialog.Controls.OfType<Panel>().SelectMany(p => p.Controls.OfType<Button>())
-                                .Single(b => b.Text == (confirm ? "保存到 DSH" : "取消"));
+                                .Single(b => b.Text == (confirm ? "保存到对话" : "取消"));
                             if (confirm)
                             {
                                 var picker = dialog.Controls.OfType<UiButton>().Single(b => b.Dropdown);
@@ -539,9 +561,11 @@ namespace DshSelect
                         win.ChooseWorkspace(targets);
                     }
                     Check(replies.Count == (confirm ? 1 : 0), "confirmation gate");
+                    if (!confirm) Check(save.Enabled && save.Text == "保存到对话", "cancel restores save command");
                 }
                 Check((string)replies[0]["workspaceId"] == "w" && ((Array)replies[0]["turns"]).Length == 2, "save both completed turns");
                 win.Saved(new Dictionary<string, object> { { "id", "saved" } });
+                Check(!save.Enabled && save.Text == "已保存", "successful save feedback");
                 win.RequestSave();
                 Check(replies.Count == 1, "prevent duplicate save");
                 replies.Clear();
@@ -566,7 +590,7 @@ namespace DshSelect
                 Check(requests == before && win.TurnCount == 32, "do not issue a 33rd request");
                 var options = win.OptionsForTest().Select(b => b.Label).ToArray();
                 Check(options.SequenceEqual(new[] { "问答记录", "换模型重试" }), "keep history and retry at limit");
-                Check(!controls.Single(b => b.Text == "追问").Enabled && controls.Single(b => b.Text == "保存到 DSH").Enabled,
+                Check(!controls.Single(b => b.Text == "追问").Enabled && controls.Single(b => b.Text == "保存到对话").Enabled,
                     "full conversations stay saveable");
                 win.CloseAndWipe();
                 Check(win.TurnCount == 0 && win.SourceText == null && replies.Count == 0, "clears temporary history");

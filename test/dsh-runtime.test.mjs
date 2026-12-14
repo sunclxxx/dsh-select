@@ -194,10 +194,20 @@ test("opt-in save creates a reopenable DSH v4 session in the selected real works
   const reader = await ctx.sessionPersistence.open(id, "read");
   try {
     const { events } = await reader.read();
-    const { Session, SESSION_FORMAT_VERSION } = await sdk("dsh-session");
+    const { Session, SESSION_FORMAT_VERSION, deriveEventMessage } = await sdk("dsh-session");
+    assert.equal(reader.header.id, id);
     assert.equal(reader.header.version, SESSION_FORMAT_VERSION);
-    const session = Session.create(id, events, reader.header);
-    assert.ok(session);
+    if (Session?.create) {
+      assert.ok(Session.create(id, events, reader.header));
+    } else {
+      // DSH 0.3 moved session replay to the store. Validate the reopened log
+      // and verify that the SDK projects both turns in their original order.
+      const { validateSessionLog } = await sdk("dsh-session-store");
+      validateSessionLog(reader.header, events);
+      const messages = events.map(event => deriveEventMessage(event)).filter(Boolean);
+      assert.deepEqual(messages.map(m => [m.role, m.content[0].text]),
+        request.turns.flatMap(t => [["user", t.question], ["assistant", t.answer]]));
+    }
     assert.equal(events.filter(e => e.type === "turn/end").length, 2);
     assert.equal(events.find(e => e.type === "session/title").data.title, request.title);
     assert.equal(events.filter(e => e.type === "user/message")[1].data.content[0].text, "举例说明");

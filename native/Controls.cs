@@ -69,7 +69,8 @@ namespace DshSelect
             {
                 using (var brush = new SolidBrush(ink))
                 using (var format = new StringFormat(StringFormat.GenericTypographic) {
-                    LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter,
+                    LineAlignment = StringAlignment.Center,
+                    Trimming = LeftAligned ? StringTrimming.EllipsisPath : StringTrimming.EllipsisCharacter,
                     FormatFlags = StringFormatFlags.NoWrap })
                     g.DrawString(Text, Font, brush, new RectangleF(x + iconW, 0, textW, Height), format);
             }
@@ -127,7 +128,7 @@ namespace DshSelect
                 menu.Font = font;
                 menu.BackColor = _theme.Surface;
                 menu.DropShadowEnabled = true;
-                menu.ShowItemToolTips = true;
+                menu.ShowItemToolTips = false;
                 var list = menu as ToolStripDropDownMenu;
                 if (list != null) { list.ShowImageMargin = false; list.ShowCheckMargin = false; }
                 int width = Px(178);
@@ -144,7 +145,6 @@ namespace DshSelect
                     item.DetailWidth = Math.Min(Px(96), detail);
                     int right = item.HasDropDownItems ? Px(32) : Px(13);
                     int needed = Px(42) + text + right + (detail > 0 ? item.DetailWidth + Px(6) : 0);
-                    if (needed > Px(360) || detail > item.DetailWidth) item.ToolTipText = item.AccessibleName;
                     width = Math.Max(width, needed);
                     if (item.HasDropDownItems) Apply(item.DropDown, font);
                 }
@@ -232,6 +232,7 @@ namespace DshSelect
                         end -= item.DetailWidth + Px(6);
                     }
                 }
+                if (item.Label.Contains("\\")) format.Trimming = StringTrimming.EllipsisPath;
                 using (var text = new SolidBrush(ink))
                     g.DrawString(item.Label, item.Font, text, new RectangleF(left, 0, Math.Max(1, end - left), h), format);
             }
@@ -241,14 +242,10 @@ namespace DshSelect
 
     internal sealed class MiniTooltipForm : Form
     {
-        private ThemePalette _palette;
-        private string _text = "";
-        private float _scale = 1f;
         private bool _isShown;
 
-        public MiniTooltipForm(ThemePalette palette)
+        public MiniTooltipForm()
         {
-            _palette = palette;
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
             ShowInTaskbar = false;
@@ -279,81 +276,68 @@ namespace DshSelect
             base.WndProc(ref m);
         }
 
-        public void ShowTip(string text, Point anchorBottomCenter, ThemePalette palette)
+        // Only the icon-only selection strip needs a floating label. Size it using
+        // the strip's monitor scale and keep the same surface in light and dark mode.
+        internal static Bitmap RenderLabel(string text, ThemePalette palette, float scale, int availableWidth)
         {
-            if (string.IsNullOrWhiteSpace(text))
+            int pad = NativeMethods.Scale(9, scale);
+            int shadow = NativeMethods.Scale(4, scale);
+            int height = NativeMethods.Scale(25, scale);
+            text = string.Join(" ", text.Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
+            using (var font = new Font(NativeMethods.UiFontName, 12f * scale, GraphicsUnit.Pixel))
+            using (var format = new StringFormat(StringFormat.GenericTypographic) {
+                FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter,
+                Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
             {
-                HideTip();
-                return;
+                int width;
+                using (var tmp = new Bitmap(1, 1))
+                using (var g = Graphics.FromImage(tmp))
+                    width = (int)Math.Ceiling(g.MeasureString(text, font, int.MaxValue, format).Width) + 2 * pad;
+                width = Math.Min(width, Math.Min(NativeMethods.Scale(240, scale), availableWidth - 2 * shadow));
+                var bmp = new Bitmap(width + 2 * shadow, height + 2 * shadow, PixelFormat.Format32bppArgb);
+                using (var g = Graphics.FromImage(bmp))
+                using (var ink = new SolidBrush(palette.TextPrimary))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                    var box = new RectangleF(shadow, shadow, width, height);
+                    for (int i = 3; i >= 1; i--)
+                    {
+                        var halo = RectangleF.Inflate(box, i * scale, i * scale);
+                        halo.Offset(0, scale);
+                        PixelIcons.Box(g, halo, (8 + i) * scale, Color.FromArgb(8, Color.Black), Color.Empty);
+                    }
+                    PixelIcons.Box(g, box, 8 * scale, palette.Surface, palette.Border);
+                    box.Inflate(-pad + scale, 0);
+                    g.DrawString(text, font, ink, box, format);
+                }
+                return bmp;
             }
-            _palette = palette;
-            _text = text;
-            if (!IsHandleCreated) CreateHandle();
-            _scale = NativeMethods.GetDpiScale(Handle);
+        }
 
-            int padX = NativeMethods.Scale(9, _scale);
-            int padY = NativeMethods.Scale(4, _scale);
-            int shadow = NativeMethods.Scale(4, _scale);
-            float fontSize = 12.5f * _scale;
-            int w, h;
-            using (var font = new Font(NativeMethods.UiFontName, fontSize, FontStyle.Regular, GraphicsUnit.Pixel))
-            using (var tmp = new Bitmap(1, 1))
-            using (var g = Graphics.FromImage(tmp))
-            using (var sf = (StringFormat)StringFormat.GenericTypographic.Clone())
+        internal static Rectangle LabelBounds(Rectangle target, Rectangle drawer, Rectangle area, Size size, float scale)
+        {
+            int gap = NativeMethods.Scale(3, scale);
+            int x = Math.Max(area.Left, Math.Min(target.Left + (target.Width - size.Width) / 2, area.Right - size.Width));
+            var label = new Rectangle(new Point(x, target.Bottom + gap), size);
+            if (!area.Contains(label) || (!drawer.IsEmpty && drawer.IntersectsWith(label)))
+                label.Y = target.Top - gap - size.Height;
+            if (!area.Contains(label) || (!drawer.IsEmpty && drawer.IntersectsWith(label))) return Rectangle.Empty;
+            return label;
+        }
+
+        public void ShowTip(string text, Rectangle target, Rectangle drawer, ThemePalette palette, float scale)
+        {
+            var area = Screen.FromRectangle(target).WorkingArea;
+            if (string.IsNullOrWhiteSpace(text) || area.Width < 40 * scale) { HideTip(); return; }
+            using (var bmp = RenderLabel(text, palette, scale, area.Width))
             {
-                sf.FormatFlags |= StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces;
-                var sz = g.MeasureString(_text, font, NativeMethods.Scale(260, _scale), sf);
-                w = (int)Math.Ceiling(sz.Width) + padX * 2 + shadow * 2;
-                h = (int)Math.Ceiling(sz.Height) + padY * 2 + shadow * 2;
-            }
-
-            var area = Screen.FromPoint(anchorBottomCenter).WorkingArea;
-            int x = anchorBottomCenter.X - w / 2;
-            int y = anchorBottomCenter.Y;
-            if (y + h > area.Bottom - 4) y = anchorBottomCenter.Y - h - NativeMethods.Scale(34, _scale);
-            if (x < area.Left + 4) x = area.Left + 4;
-            if (x + w > area.Right - 4) x = area.Right - w - 4;
-
-            using (var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb))
-            using (var g = Graphics.FromImage(bmp))
-            {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                g.Clear(Color.Transparent);
-
-                var pillRect = new RectangleF(shadow, shadow, w - shadow * 2 - 1, h - shadow * 2 - 1);
-                float rad = NativeMethods.Scale(6, _scale);
-
-                using (var shPath = PixelIcons.CreateRoundedRect(new RectangleF(pillRect.X, pillRect.Y + 1, pillRect.Width, pillRect.Height), rad))
-                using (var shBrush = new SolidBrush(Color.FromArgb(40, 0, 0, 0)))
-                {
-                    g.FillPath(shBrush, shPath);
-                }
-
-                using (var path = PixelIcons.CreateRoundedRect(pillRect, rad))
-                using (var bg = new SolidBrush(_palette.TooltipBg))
-                {
-                    g.FillPath(bg, path);
-                }
-
-                using (var font = new Font(NativeMethods.UiFontName, fontSize, FontStyle.Regular, GraphicsUnit.Pixel))
-                using (var brush = new SolidBrush(_palette.TooltipFg))
-                using (var sf = (StringFormat)StringFormat.GenericTypographic.Clone())
-                {
-                    sf.FormatFlags |= StringFormatFlags.NoWrap;
-                    sf.Alignment = StringAlignment.Center;
-                    sf.LineAlignment = StringAlignment.Center;
-                    var textBox = new RectangleF(pillRect.X, pillRect.Y + 0.5f * _scale, pillRect.Width, pillRect.Height);
-                    g.DrawString(_text, font, brush, textBox, sf);
-                }
-
-                NativeMethods.SetWindowPos(
-                    Handle,
-                    NativeMethods.HWND_TOPMOST,
-                    x, y, w, h,
-                    NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW
-                );
-                NativeMethods.PresentLayeredBitmap(Handle, bmp, new Point(x, y), 245);
+                var bounds = LabelBounds(target, drawer, area, bmp.Size, scale);
+                if (bounds.IsEmpty) { HideTip(); return; }
+                if (!IsHandleCreated) CreateHandle();
+                NativeMethods.SetWindowPos(Handle, NativeMethods.HWND_TOPMOST, bounds.Left, bounds.Top, bmp.Width, bmp.Height,
+                    NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
+                NativeMethods.PresentLayeredBitmap(Handle, bmp, bounds.Location, 255);
                 _isShown = true;
             }
         }
@@ -414,12 +398,6 @@ namespace DshSelect
         {
             if (count <= 1) return 0;
             return (int)Math.Round(PointerFraction(trackRect, clientX) * (count - 1), MidpointRounding.AwayFromZero);
-        }
-
-        public static Point GetStopTipAnchorClient(RectangleF trackRect, int count, int index, float scale)
-        {
-            float sx = GetStopX(trackRect, count, index);
-            return new Point((int)Math.Round(sx), (int)Math.Round(trackRect.Bottom + 5f * scale));
         }
 
         /// <summary>
@@ -555,6 +533,8 @@ namespace DshSelect
             bool locked = count <= 1;
             activeIdx = Math.Max(0, Math.Min(count - 1, activeIdx));
             string tier = count == 0 ? "不支持调节" : (locked ? "固定 · " : "") + stops[activeIdx].Label;
+            if (!locked && !dragging && hoverIdx >= 0 && hoverIdx < count && hoverIdx != activeIdx)
+                tier += " → " + stops[hoverIdx].Label;
             DrawHeader(g, readoutRect, tier, model, locked, modelHover, modelOpen, palette, scale);
             if (trackRect.IsEmpty || count == 0) return;
 

@@ -10,12 +10,12 @@ namespace DshSelect
     internal sealed partial class ResultWindowForm
     {
         private readonly DoubleBufferedPanel _commandBar = new DoubleBufferedPanel(), _composer = new DoubleBufferedPanel();
-        private readonly Label _hint = new Label { Text = "继续追问，Enter 发送，Shift + Enter 换行", AutoEllipsis = true };
+        private readonly Label _hint = new Label { Text = "Enter 发送 · Shift + Enter 换行" };
         private readonly TextBox _question = new TextBox();
         private MenuRenderer _menuRenderer;
         private readonly ContextMenuStrip _popup = new ContextMenuStrip();
         private readonly List<Dictionary<string, string>> _turns = new List<Dictionary<string, string>>();
-        private readonly ToolTip _tips = new ToolTip();
+        private const string SaveLabel = "保存到对话";
         private UiButton _close, _ask, _compare, _save, _modeButton, _replace, _more, _submit, _suggest;
         private Action<Dictionary<string, object>> _send;
         private ModelCatalogCache _catalog;
@@ -69,7 +69,7 @@ namespace DshSelect
             _modeButton = Command(_commandBar, "优化模式", ShowModes);
             _compare = Command(_commandBar, "对照", () => ShowTranscript(false));
             _ask = Command(_commandBar, "追问", () => { if (_isStreaming) StopGeneration(); else ShowComposer(!_composerOpen); });
-            _save = Command(_commandBar, "保存到 DSH", RequestSave);
+            _save = Command(_commandBar, SaveLabel, RequestSave);
             _replace = Command(_commandBar, "替换", ReplaceOriginal);
             _more = Command(_commandBar, "更多", ShowOptions);
             _submit = Command(_composer, "发送", () => Ask(_question.Text));
@@ -110,29 +110,19 @@ namespace DshSelect
             };
             _composer.Controls.Add(_hint);
             _composer.Controls.Add(_question);
-            _tips.OwnerDraw = true;
-            _tips.Popup += (s, e) => {
-                var size = TextRenderer.MeasureText(_tips.GetToolTip(e.AssociatedControl), _commandsFont,
-                    new Size(Px(320), int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
-                e.ToolTipSize = new Size(size.Width + Px(20), size.Height + Px(12));
-            };
-            _tips.Draw += (s, e) => {
-                e.Graphics.Clear(_palette.TooltipBg);
-                TextRenderer.DrawText(e.Graphics, e.ToolTipText, _commandsFont,
-                    Rectangle.Inflate(e.Bounds, -Px(10), -Px(6)), _palette.TooltipFg,
-                    TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.VerticalCenter);
-            };
-            _tips.SetToolTip(_close, "关闭结果窗 (Esc)");
+            _close.AccessibleDescription = "Esc 关闭结果窗";
+            _more.AccessibleDescription = "问答记录、模型、模板与上下文";
+            _compare.AccessibleDescription = "对照原文与当前结果";
+            _save.AccessibleDescription = "选择 DSH 工作区并确认后，新建对话";
+            _replace.AccessibleDescription = "核对原选区并确认替换，可在原应用撤销";
+            _question.AccessibleDescription = "追问沿用首轮和最近 5 轮问答";
+            _footerPanel.AccessibleName = "复制、重新生成、置顶";
             Controls.Add(_composer);
             _composer.BringToFront();
             _contentHost.BringToFront();
             Controls.Add(_commandBar);
             _commandBar.SizeChanged += (s, e) => ArrangeCommands();
             _composer.SizeChanged += (s, e) => ArrangeCommands();
-            _tips.SetToolTip(_compare, "对照原文和当前结果，检查参数变化");
-            _tips.SetToolTip(_save, "选择工作区，另存完整问答到 DSH。默认只在此窗口保留");
-            _tips.SetToolTip(_more, "问答记录、模型、模板与上下文");
-            _tips.SetToolTip(_question, "Enter 发送，Shift + Enter 换行。追问使用首轮和最近 5 轮。");
         }
 
         private void ArrangeCommands()
@@ -198,7 +188,7 @@ namespace DshSelect
             _modeButton.AccessibleRole = modes ? AccessibleRole.ButtonDropDown : AccessibleRole.StaticText;
             _modeButton.Text = modes ? ModeName : _config.ActionLabel(_actionId);
             _modeButton.Enabled = modes && available && !_isStreaming && CanAppendTurn;
-            _tips.SetToolTip(_modeButton, modes ? "切换优化模式，或指定逐字保留的片段" : _modeButton.Text);
+            _modeButton.AccessibleDescription = modes ? "切换优化模式，或指定逐字保留的片段" : null;
             _ask.Primary = !_isStreaming && !_composerOpen;
             _ask.Soft = _composerOpen || _isStreaming;
             _ask.Text = _isStreaming ? "停止" : _composerOpen ? "收起" : "追问";
@@ -211,8 +201,7 @@ namespace DshSelect
             _replace.Visible = _origin != null;
             ArrangeCommands();
             _replace.Enabled = complete && available && _origin != null && !_omitted && !SelectionTruncated && (_actionId != "optimize" || _mode != "review");
-            _tips.SetToolTip(_replace, _origin == null ? "仅支持可验证的标准文本框，其他应用请使用复制" : "核对原选区并确认替换，可在原应用撤销");
-            _save.Text = _saveBusy ? "保存中…" : _savedId.Length > 0 ? "已保存" : "保存到 DSH";
+            _save.Text = _saveBusy ? "保存中…" : _savedId.Length > 0 ? "已保存" : SaveLabel;
             _save.Enabled = available && !_isStreaming && _turns.Count > 0 && _savedId.Length == 0;
             _suggest.Enabled = _submit.Enabled = !_isStreaming && available && _turns.Count > 0 && CanAppendTurn;
             _commandBar.Invalidate(true);
@@ -222,7 +211,7 @@ namespace DshSelect
         public void Status(string text)
         {
             _status = text;
-            _tips.SetToolTip(_footerPanel, text);
+            _footerPanel.AccessibleDescription = text;
             _footerPanel.Invalidate();
         }
 
@@ -402,9 +391,9 @@ namespace DshSelect
                 var original = Editor(_sourceText, true);
                 var phrases = Editor(string.Join("\n", _preserve), false);
                 window.Controls.Add(Field(phrases, "需原样保留的片段"));
-                window.Controls.Add(Note("需原样保留的片段\n每行一个，最多 16 行，每行 180 字。若结果遗漏片段，将禁用替换。", 60, false));
+                window.Controls.Add(Note("需原样保留的片段\n每行一个，最多 16 行，每行 180 字。若结果遗漏片段，将禁用替换。", 60));
                 window.Controls.Add(Field(original, "原文", 88));
-                window.Controls.Add(Note("原文", 24, false));
+                window.Controls.Add(Note("原文", 24));
                 var ok = ConfirmButton(window, "保留并重新优化");
                 phrases.TextChanged += (s, e) => {
                     var list = phrases.Lines.Where(line => line.Trim().Length > 0).ToArray();
@@ -580,10 +569,20 @@ namespace DshSelect
 
         private TextBox Editor(string text, bool readOnly)
         {
-            return new TextBox { Multiline = true, ScrollBars = ScrollBars.None,
+            var textBox = new TextBox { Multiline = true, ScrollBars = ScrollBars.None,
                 Text = SelectionOrigin.Normalize(text).Replace("\n", "\r\n"), ReadOnly = readOnly,
                 TabStop = !readOnly, WordWrap = true, BorderStyle = BorderStyle.None, BackColor = _palette.SurfaceSubtle,
                 ForeColor = _palette.TextPrimary, HideSelection = false };
+            EventHandler fit = (s, e) => {
+                if (!textBox.IsHandleCreated || textBox.Width < Px(32) || textBox.Height < Px(18)) return;
+                int lines = textBox.GetLineFromCharIndex(textBox.TextLength) + 1;
+                var bars = lines * textBox.Font.Height > textBox.ClientSize.Height ? ScrollBars.Vertical : ScrollBars.None;
+                if (textBox.ScrollBars != bars) textBox.ScrollBars = bars;
+            };
+            textBox.HandleCreated += fit;
+            textBox.SizeChanged += fit;
+            textBox.TextChanged += fit;
+            return textBox;
         }
 
         private Panel Field(Control input, string name, int height = 0)
@@ -605,26 +604,13 @@ namespace DshSelect
             };
             input.GotFocus += (s, e) => panel.Invalidate();
             input.LostFocus += (s, e) => panel.Invalidate();
-            var text = input as TextBox;
-            if (text != null && text.Multiline)
-            {
-                EventHandler overflow = (s, e) => {
-                    if (!text.IsHandleCreated || text.Width < Px(32) || text.Height < Px(18)) return;
-                    int lines = text.GetLineFromCharIndex(text.TextLength) + 1;
-                    var bars = lines * text.Font.Height > text.ClientSize.Height ? ScrollBars.Vertical : ScrollBars.None;
-                    if (text.ScrollBars != bars) text.ScrollBars = bars;
-                };
-                text.HandleCreated += overflow;
-                text.SizeChanged += overflow;
-                text.TextChanged += overflow;
-            }
             return panel;
         }
 
-        private Label Note(string text, int height, bool issue)
+        private Label Note(string text, int height)
         {
             return new Label { Text = text, UseMnemonic = false, Dock = DockStyle.Top, Height = Px(height),
-                TextAlign = ContentAlignment.MiddleLeft, ForeColor = issue ? _palette.ErrorFg : _palette.TextSecondary, AutoEllipsis = true };
+                TextAlign = ContentAlignment.MiddleLeft, ForeColor = _palette.TextSecondary };
         }
 
         private UiButton Choice(List<string> items, int selected, Action<int> select)
@@ -669,7 +655,7 @@ namespace DshSelect
 
         private void ShowTranscript(bool history)
         {
-            using (var window = Dialog(history ? "问答记录 · 仅本窗口" : "原文与结果对照", history ? 490 : 674, history ? 338 : 360))
+            using (var window = Dialog(history ? "问答记录" : "原文与结果对照", history ? 490 : 674, history ? 338 : 360))
             {
                 if (history)
                 {
@@ -689,7 +675,9 @@ namespace DshSelect
                     }
                     log.Select(0, 0);
                     log.ScrollToCaret();
-                    window.Controls.Add(Note("共 " + _turns.Count + " 轮完整问答。保存到 DSH 后，可在指定工作区继续。", 30, false));
+                    string state = _savedId.Length > 0 ? "已保存，可在 DSH 工作区继续"
+                        : "仅本窗口保留，可在关闭前选择「" + SaveLabel + "」";
+                    window.Controls.Add(Note("共 " + _turns.Count + " 轮  ·  " + state, 30));
                 }
                 else
                 {
@@ -703,12 +691,12 @@ namespace DshSelect
                     var previous = Choice(sources, 0, i => {
                         reference.Text = SelectionOrigin.Normalize(i > 0 ? _turns[i - 1]["answer"] : _sourceText).Replace("\n", "\r\n");
                     });
-                    split.Panel1.Controls.Add(Note("", 8, false));
+                    split.Panel1.Controls.Add(Note("", 8));
                     if (sources.Count > 1) split.Panel1.Controls.Add(previous);
-                    else { previous.Dispose(); split.Panel1.Controls.Add(Note(sources[0], 33, false)); }
+                    else { previous.Dispose(); split.Panel1.Controls.Add(Note(sources[0], 33)); }
                     split.Panel2.Controls.Add(Field(Editor(_fullBuffer.ToString(), true), "当前结果"));
-                    split.Panel2.Controls.Add(Note("", 8, false));
-                    split.Panel2.Controls.Add(Note("当前结果  ·  " + _fullBuffer.Length + " 字符", 33, false));
+                    split.Panel2.Controls.Add(Note("", 8));
+                    split.Panel2.Controls.Add(Note("当前结果  ·  " + _fullBuffer.Length + " 字符", 33));
                     window.Controls.Add(split);
                     if (_actionId == "optimize")
                     {
@@ -718,7 +706,12 @@ namespace DshSelect
                         info.BackColor = _palette.Surface;
                         info.ForeColor = _palette.TextMuted;
                         info.Height = Px(_audit.Length > 0 ? 102 : 62);
-                        if (_audit.Length > 0) info.ForeColor = _palette.ErrorFg;
+                        if (_audit.Length > 0)
+                        {
+                            info.ForeColor = _palette.ErrorFg;
+                            info.TabStop = true;
+                            info.AccessibleName = "核对提示";
+                        }
                         window.Controls.Add(info);
                     }
                 }
@@ -733,7 +726,7 @@ namespace DshSelect
                 var box = Editor(_context, false);
                 box.MaxLength = 2000;
                 window.Controls.Add(Field(box, "补充语境"));
-                window.Controls.Add(Note("确认后，以下背景信息将与原选区一起发送给模型。", 44, false));
+                window.Controls.Add(Note("确认后，以下背景信息将与原选区一起发送给模型。", 44));
                 if (_origin != null)
                 {
                     var read = new UiButton(_palette, _scale) { Text = "从原文本框读取选区所在行供预览",
@@ -759,7 +752,18 @@ namespace DshSelect
             {
                 string text = _fullBuffer.ToString();
                 window.Controls.Add(Field(Editor(text, true), "替换内容"));
-                window.Controls.Add(Note("目标  " + _app + "  ·  只替换原选区，不发送消息。" + (_audit.Length > 0 ? "\n" + _audit : ""), _audit.Length > 0 ? 82 : 32, _audit.Length > 0));
+                if (_audit.Length > 0)
+                {
+                    var issues = Editor(_audit, true);
+                    issues.Dock = DockStyle.Top;
+                    issues.Height = Px(64);
+                    issues.AccessibleName = "替换前核对";
+                    issues.TabStop = true;
+                    issues.BackColor = _palette.Surface;
+                    issues.ForeColor = _palette.ErrorFg;
+                    window.Controls.Add(issues);
+                }
+                window.Controls.Add(Note("目标  " + _app + "  ·  只替换原选区，不发送消息。", 32));
                 ConfirmButton(window, "核验并替换");
                 if (ShowOwned(window) != DialogResult.OK || _wiped) return;
                 var target = _origin;
@@ -798,7 +802,7 @@ namespace DshSelect
                 UpdateCommands();
                 return;
             }
-            using (var window = Dialog("保存对话到 DSH", 420, 236))
+            using (var window = Dialog(SaveLabel, 420, 236))
             {
                 var title = new TextBox { Text = "划词 · " + _config.ActionLabel(_actionId) + "  " + DateTime.Now.ToString("MM-dd HH:mm"),
                     Dock = DockStyle.Top, MaxLength = 80, BackColor = _palette.SurfaceSubtle, ForeColor = _palette.TextPrimary };
@@ -808,11 +812,11 @@ namespace DshSelect
                 var labels = workspaces.Select(w => HelperConfig.Field(w, "title") + "  ·  " + HelperConfig.Field(w, "path")).ToList();
                 var list = Choice(labels, selected, index => { selected = index; ok.Enabled = true; });
                 window.Controls.Add(list);
-                window.Controls.Add(Note("目标工作区", 32, false));
-                window.Controls.Add(Field(title, "会话标题", 35));
-                window.Controls.Add(Note("会话标题", 28, false));
-                window.Controls.Add(Note("将新建会话，保存 " + _turns.Count + " 轮完整问答及已提交的语境。\n思考过程、草稿和失败的回答不会保存。", 46, false));
-                ok = ConfirmButton(window, "保存到 DSH");
+                window.Controls.Add(Note("目标工作区", 32));
+                window.Controls.Add(Field(title, "对话标题", 35));
+                window.Controls.Add(Note("对话标题", 28));
+                window.Controls.Add(Note("将在 DSH 工作区新建对话，含 " + _turns.Count + " 轮问答及语境。\n不保存思考过程、草稿和失败的回答。", 46));
+                ok = ConfirmButton(window, SaveLabel);
                 ok.Enabled = selected >= 0;
                 if (ShowOwned(window) != DialogResult.OK || selected < 0 || _wiped)
                 {
@@ -835,7 +839,7 @@ namespace DshSelect
             _saveTimer.Stop();
             _saveBusy = false;
             _savedId = HelperConfig.Field(msg, "id");
-            Status(_savedId.Length > 0 ? "已保存至 DSH · " + _turns.Count + " 轮" : HelperConfig.Field(msg, "error"));
+            Status(_savedId.Length > 0 ? "已保存到对话 · " + _turns.Count + " 轮" : HelperConfig.Field(msg, "error"));
             UpdateCommands();
         }
 
@@ -853,7 +857,6 @@ namespace DshSelect
             _catalog = null;
             _send = null;
             _popup.Dispose();
-            _tips.Dispose();
             if (_commandsFont != null) _commandsFont.Dispose();
         }
     }

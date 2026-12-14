@@ -24,7 +24,6 @@ namespace DshSelect
         private readonly Action _onClosed;
         private readonly System.Windows.Forms.Timer _toastTimer;
         private readonly System.Windows.Forms.Timer _sliderAnimTimer;
-        private readonly MiniTooltipForm _miniTip;
 
         private readonly TextBox _promptBox;
         private readonly TextBox _excludedBox;
@@ -173,7 +172,6 @@ namespace DshSelect
             _onPreview = onPreview;
             _onClosed = onClosed;
             _palette = new ThemePalette(config.ResolveDarkMode());
-            _miniTip = new MiniTooltipForm(_palette);
 
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
@@ -373,7 +371,6 @@ namespace DshSelect
             {
                 ResetSliderAnim(true);
                 ClearTemplateDeleteConfirm();
-                if (_miniTip != null) _miniTip.HideTip();
             }
         }
 
@@ -395,7 +392,6 @@ namespace DshSelect
                 _resourcesDisposed = true;
                 try { if (_toastTimer != null) { _toastTimer.Stop(); _toastTimer.Dispose(); } } catch { }
                 try { if (_sliderAnimTimer != null) { _sliderAnimTimer.Stop(); _sliderAnimTimer.Dispose(); } } catch { }
-                try { if (_miniTip != null) { _miniTip.HideTip(); _miniTip.Dispose(); } } catch { }
                 NotifyClosedOnce();
             }
             base.Dispose(disposing);
@@ -543,7 +539,6 @@ namespace DshSelect
         protected override void OnDeactivate(EventArgs e)
         {
             base.OnDeactivate(e);
-            _miniTip.HideTip();
         }
 
         private void PositionCenteredOnCursorScreen()
@@ -1622,42 +1617,6 @@ namespace DshSelect
                 _hoverTag = tag;
                 _hoverRowIdx = rIdx;
                 Cursor = !string.IsNullOrEmpty(tag) ? Cursors.Hand : Cursors.Default;
-                if (tag == "refresh" && Visible && IsHandleCreated)
-                {
-                    Point anc = PointToScreen(new Point(_modelRefreshRect.X + _modelRefreshRect.Width / 2, _modelRefreshRect.Bottom + NativeMethods.Scale(4, _scale)));
-                    _miniTip.ShowTip("刷新模型列表", anc, _palette);
-                }
-                else if ((tag == "gmodel" || tag == "amodel") && !_dropdownOpen && Visible && IsHandleCreated)
-                {
-                    var button = tag == "gmodel" ? _globalModelBtnRect : _actionModelBtnRect;
-                    string role = tag == "amodel" ? "单独指定模型" : string.IsNullOrEmpty(_config.Model) ? "跟随 DSH 默认" : "插件默认模型";
-                    var anchor = PointToScreen(new Point(button.Left + button.Width / 2, button.Bottom));
-                    _miniTip.ShowTip(role + " · 点击切换", anchor, _palette);
-                }
-                else if (tag == "slider" && rIdx >= 0 && rIdx < _effortStops.Count && rIdx != GetActiveEffortIndex(_activeTab == 1) && Visible && IsHandleCreated)
-                {
-                    Point anc = PointToScreen(ReasoningSliderPainter.GetStopTipAnchorClient(_sliderTrackRect, _effortStops.Count, rIdx, _scale));
-                    _miniTip.ShowTip(_effortStops[rIdx].Label, anc, _palette);
-                }
-                else if (tag == "tplbtn" && Visible && IsHandleCreated)
-                {
-                    string curD;
-                    if (!_promptDrafts.TryGetValue(_activeActionId, out curD)) curD = _promptBox.Text ?? "";
-                    var activeTpl = _config.FindTemplate(_activeActionId, ResolveActiveTemplateId(_activeActionId, curD));
-                    if (activeTpl != null && !string.IsNullOrWhiteSpace(activeTpl.Description))
-                    {
-                        Point anc = PointToScreen(new Point(_templateBtnRect.X + _templateBtnRect.Width / 2, _templateBtnRect.Bottom + NativeMethods.Scale(4, _scale)));
-                        _miniTip.ShowTip(activeTpl.Description, anc, _palette);
-                    }
-                    else
-                    {
-                        _miniTip.HideTip();
-                    }
-                }
-                else
-                {
-                    _miniTip.HideTip();
-                }
                 Invalidate();
             }
         }
@@ -1666,7 +1625,6 @@ namespace DshSelect
         {
             base.OnMouseLeave(e);
             if (_sliderPointerDown || _draggingSlider) return;
-            _miniTip.HideTip();
             if (!string.IsNullOrEmpty(_hoverTag))
             {
                 _hoverTag = "";
@@ -1726,7 +1684,6 @@ namespace DshSelect
         {
             base.OnMouseDown(e);
             if (e.Button != MouseButtons.Left) return;
-            _miniTip.HideTip();
             Point pt = e.Location;
 
             if (_dropdownOpen)
@@ -2711,9 +2668,9 @@ namespace DshSelect
                     int startLy = pRect.Y + (pRect.Height - lineH * 3) / 2;
                     DrawCentered(g, "对话保存与隐私", valueFont, _palette.TextSecondary,
                         new RectangleF(pRect.X + inPad, startLy, pRect.Width - inPad * 2, lineH), StringAlignment.Near);
-                    DrawCentered(g, "追问记录仅保留在结果窗中，关闭后会清除。", subFont, _palette.TextMuted,
+                    DrawCentered(g, "关闭结果窗时，未保存的问答会被清除。", subFont, _palette.TextMuted,
                         new RectangleF(pRect.X + inPad, startLy + lineH, pRect.Width - inPad * 2, lineH), StringAlignment.Near);
-                    DrawCentered(g, "如需继续对话，可在关闭前选择「保存到 DSH」。", subFont, _palette.TextMuted,
+                    DrawCentered(g, "关闭前选择「保存到对话」，即可在 DSH 工作区继续。", subFont, _palette.TextMuted,
                         new RectangleF(pRect.X + inPad, startLy + lineH * 2, pRect.Width - inPad * 2, lineH), StringAlignment.Near);
                 }
 
@@ -2721,7 +2678,10 @@ namespace DshSelect
                 g.DrawLine(sepPen, 0, footY, Width, footY);
                 bool saved = _toastActive && _feedback == Feedback.Saved;
                 bool warning = _toastActive && _feedback == Feedback.Warning;
-                string footMsg = _toastActive ? (saved ? "✓ " : warning ? "!  " : "") + _toastText : "自动同步至 DSH";
+                string footMsg = _toastActive ? (saved ? "✓ " : warning ? "!  " : "") + _toastText
+                    : _hoverTag == "refresh" ? "刷新模型列表"
+                    : _hoverTag == "preview" ? "预览会调用所选模型"
+                    : "设置自动同步至 DSH";
                 DrawCentered(g, footMsg, subFont, warning ? _palette.ErrorFg : saved ? _palette.SuccessFg : _palette.TextMuted,
                     new RectangleF(pad, footY, _previewBtnRect.X - pad - NativeMethods.Scale(8, _scale), footH),
                     StringAlignment.Near);
@@ -2866,7 +2826,6 @@ namespace DshSelect
             _closing = true;
             try { if (_toastTimer != null) { _toastTimer.Stop(); } } catch { }
             try { if (_sliderAnimTimer != null) { _sliderAnimTimer.Stop(); } } catch { }
-            try { if (_miniTip != null) _miniTip.HideTip(); } catch { }
             NotifyClosedOnce();
             try { Hide(); } catch { }
             try { Close(); } catch { }
