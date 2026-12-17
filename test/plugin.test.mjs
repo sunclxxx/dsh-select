@@ -668,6 +668,7 @@ async function invokeApi(method, subPath, bodyObj, options = {}) {
 allowAuth = false;
 const denied = await invokeApi("GET", "/state");
 assert.equal(denied.status, 403);
+assert.equal((await invokeApi("GET", "/runtime")).status, 403);
 allowAuth = true;
 
 const stateRes = await invokeApi("GET", "/state");
@@ -959,7 +960,7 @@ assert.equal(migrated.actions.optimize.templateId, "custom");
 assert.equal(migrated.actions.optimize.prompt, "旧版自定义优化提示词");
 
 // ---- 11. Strict Reasoning Effort Exclusion ----
-for (const bad of ["", "  ", "default", "DEFAULT", "默认", "model default", "Model Default", "跟随模型默认"]) {
+for (const bad of ["", "  ", "default", "DEFAULT", "默认", "auto", "Automatic", "自动", "model default", "Model Default", "跟随模型默认"]) {
   assert.equal(isDefaultEffortEntry(bad), true, `${JSON.stringify(bad)} must be treated as default effort`);
   assert.equal(isDefaultEffortEntry({ id: bad, name: "High" }), true);
   assert.equal(isDefaultEffortEntry({ id: "low", name: bad.trim() === "" ? "Low" : bad }), bad.trim() === "" ? false : true);
@@ -1097,6 +1098,15 @@ assert.equal(latestConfigPush.actionConfigs.optimize.templateId, "custom");
       if (url === "/dsh-select/api/theme") {
         return { ok: true, json: async () => ({ ok: true, dshThemeMode: "system" }) };
       }
+      if (url === "/dsh-select/api/runtime" && method === "GET") {
+        return { ok: true, json: async () => ({ ok: true, runtime: {
+          supported: true, helperRunning: true, helperReady: true, helperPid: 12345,
+          pluginVersion: "1.3.0", helperVersion: "1.3.0",
+          metrics: { requests: 5, completed: 4, failures: 1, rateLimits: 1, warmed: 4, hits: 3, firstTextMs: 333,
+            timing: { action: "translate", effort: "off", sawReasoning: true, prepareMs: 3,
+            responseMs: 100, reasoningMs: 230, renderedMs: 339 } }
+        } }) };
+      }
       if (url === "/dsh-select/api/state" && method === "GET") {
         return {
           ok: true,
@@ -1107,6 +1117,7 @@ assert.equal(latestConfigPush.actionConfigs.optimize.templateId, "custom");
             defaults: {
               prompts: DEFAULT_PROMPTS,
               templates: PROMPT_TEMPLATES,
+              modes: { faithful: "严格保真", polish: "轻度润色" },
               translateTargets: Object.values(TRANSLATE_TARGETS),
               actions: [
                 { id: "translate", labelZh: "翻译", labelEn: "Translate" },
@@ -1315,6 +1326,14 @@ assert.equal(latestConfigPush.actionConfigs.optimize.templateId, "custom");
   assert.match(css, /\.dsel-effort-thumb \{[^}]*width: 26px;[^}]*height: 26px;/);
   assert.equal(findAll(sliders[0], (n) => n.props?.className?.includes("dsel-effort-fill")).length, 0, "idx=0 must skip left fill");
   assert.equal(findAll(sliders[0], (n) => n.props?.className?.includes("dsel-effort-dot")).length, 2, "active stop dot must be omitted");
+
+  const refreshMetrics = findAll(rootTree, n => n.type === "button" && textOf(n) === "刷新统计")[0];
+  await refreshMetrics.props.onClick();
+  await new Promise(setImmediate);
+  for (const label of ["点击到首字显示", "339 ms", "333 ms", "3 ms", "100 ms", "230 ms", "仍返回了思考内容", "1 次服务限流"]) {
+    assert.ok(textOf(rootTree).includes(label), label);
+  }
+  assert.equal(postedSettings.length, 0, "refreshing metrics does not write settings");
 
   // Keyboard ArrowRight on slider advances from "off" -> "low" and persists
   sliders[0].props.onKeyDown({ key: "ArrowRight", preventDefault() {} });

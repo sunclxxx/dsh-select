@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -33,6 +34,9 @@ namespace DshSelect
         private StringBuilder _fullBuffer = new StringBuilder();
 
         private int _renderedLength;
+        private int _lastTextTick;
+        internal long RequestStart { get; set; }
+        private long _firstPaintMs = -1;
         private int _targetAutoHeight;
 
         private bool _hasTextDelta;
@@ -444,6 +448,8 @@ namespace DshSelect
         public void BeginStreamingState(string newRequestId)
         {
             if (_wiped) return;
+            RequestStart = Stopwatch.GetTimestamp();
+            _firstPaintMs = -1;
             _requestId = newRequestId;
             if (_fullBuffer == null) _fullBuffer = new StringBuilder();
             _fullBuffer.Length = 0;
@@ -472,17 +478,32 @@ namespace DshSelect
         public void AppendDelta(string text)
         {
             if (_wiped || !_isStreaming || string.IsNullOrEmpty(text)) return;
+            _fullBuffer.Append(text);
+            // Preserve indentation without spending the immediate paint on a blank line.
+            if (!_hasTextDelta && string.IsNullOrWhiteSpace(text)) return;
             bool first = !_hasTextDelta;
             _hasTextDelta = true;
-            _fullBuffer.Append(text);
-            if (first) FlushText(true);
+            if (first)
+            {
+                FlushText(true);
+                if (_send != null && _rtb.Visible && _renderedLength > 0)
+                {
+                    _rtb.Update();
+                    _firstPaintMs = (Stopwatch.GetTimestamp() - RequestStart) * 1000 / Stopwatch.Frequency;
+                    _send(new Dictionary<string, object> {
+                        { "type", "firstRendered" }, { "requestId", _requestId }, { "elapsedMs", _firstPaintMs }
+                    });
+                }
+            }
             else QueueText();
         }
 
         private void QueueText()
         {
-            if (_renderTimer.Enabled) return;
-            _renderTimer.Interval = _fullBuffer.Length > 4000 ? 140 : 65;
+            if (_renderTimer.Enabled || !_hasTextDelta || _rtb.SelectionLength > 0) return;
+            int frame = _fullBuffer.Length > 4000 ? 120 : 50;
+            int elapsed = unchecked(Environment.TickCount - _lastTextTick);
+            _renderTimer.Interval = elapsed < 0 ? 1 : Math.Max(1, frame - elapsed);
             _renderTimer.Start();
         }
 
@@ -541,6 +562,7 @@ namespace DshSelect
             {
                 _rtb.Rtf = rtf;
                 _renderedLength = _fullBuffer.Length;
+                if (_hasTextDelta) _lastTextTick = Environment.TickCount;
                 if (prevSelLen > 0 && prevSelStart + prevSelLen <= _rtb.TextLength)
                     _rtb.Select(prevSelStart, prevSelLen);
                 else
@@ -570,17 +592,19 @@ namespace DshSelect
         {
             try
             {
+                Point center = new Point(Left + Math.Max(1, Width) / 2, Top + Math.Max(1, Height) / 2);
+                var area = Screen.FromPoint(center).WorkingArea;
+                int minH = NativeMethods.Scale(146, _scale) + ComposerHeight;
+                int maxAutoH = Math.Min(NativeMethods.Scale(520, _scale), Math.Max(minH, (int)(area.Height * 0.68)));
+                // EM_FORMATRANGE can walk thousands of characters. Once capped,
+                // more text cannot change the target until a shrink is allowed.
+                if (!allowShrink && _targetAutoHeight >= maxAutoH) return;
                 int fallbackW = Math.Max(80, Width - Padding.Horizontal - _contentHost.Padding.Horizontal);
                 int lineExtra = NativeMethods.Scale(_config.FontSize + 10, _scale);
                 int desiredContentH = _rtb.MeasureContentHeightPx(fallbackW, lineExtra);
                 if (desiredContentH <= 0) return;
 
                 int desiredTotalH = desiredContentH + Padding.Vertical + _contentHost.Padding.Vertical + _footerPanel.Height + _commandBar.Height + ComposerHeight + NativeMethods.Scale(8, _scale);
-                Point center = new Point(Left + Math.Max(1, Width) / 2, Top + Math.Max(1, Height) / 2);
-                var area = Screen.FromPoint(center).WorkingArea;
-
-                int minH = NativeMethods.Scale(146, _scale) + ComposerHeight;
-                int maxAutoH = Math.Min(NativeMethods.Scale(520, _scale), Math.Max(minH, (int)(area.Height * 0.68)));
                 int clampedH = Math.Max(minH, Math.Min(maxAutoH, desiredTotalH));
                 if (allowShrink || clampedH > _targetAutoHeight)
                 {

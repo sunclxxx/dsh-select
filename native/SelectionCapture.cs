@@ -255,8 +255,9 @@ namespace DshSelect
             "CASCADIA_HOSTING_WINDOW_CLASS", "ConsoleWindowClass", "VirtualConsoleClass", "mintty"
         };
 
-        public static bool IsIgnoredWindow(IntPtr hwnd, HelperConfig config, out bool isTerminal, out bool isExplorer)
+        public static bool IsIgnoredWindow(IntPtr hwnd, HelperConfig config, out bool isTerminal, out bool isExplorer, out string proc)
         {
+            proc = "";
             isTerminal = false;
             isExplorer = false;
             if (hwnd == IntPtr.Zero) return true;
@@ -266,7 +267,7 @@ namespace DshSelect
             if (TerminalClasses.Contains(cls)) isTerminal = true;
             if (string.Equals(cls, "CabinetWClass", StringComparison.OrdinalIgnoreCase)) isExplorer = true;
 
-            string proc = NativeMethods.GetProcessNameForWindow(hwnd);
+            proc = NativeMethods.GetProcessNameForWindow(hwnd);
             if (string.IsNullOrEmpty(proc)) return true;
             if (TerminalProcesses.Contains(proc)) isTerminal = true;
             return config.ExcludedApps.Contains(proc);

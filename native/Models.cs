@@ -31,6 +31,15 @@ namespace DshSelect
         public string Provider = "";
         public string Model = "";
         public string ReasoningEffort = "";
+        public string Speed = "inherit";
+        public string SpeedName
+        {
+            get
+            {
+                return Speed == "fast" ? "极速" : Speed == "model" ? "模型默认" :
+                    Speed == "deep" ? "深入" : Speed == "balanced" ? "均衡" : "";
+            }
+        }
         public string TemplateId = "general";
         public string Prompt = "";
         public List<PromptTemplateEntry> CustomTemplates = new List<PromptTemplateEntry>();
@@ -713,6 +722,7 @@ namespace DshSelect
                             Provider = em.TryGetValue("provider", out o) && o is string ? ((string)o).Trim() : "",
                             Model = em.TryGetValue("model", out o) && o is string ? ((string)o).Trim() : "",
                             ReasoningEffort = EffortLabels.IsDefaultEffort(re, "") ? "" : re,
+                            Speed = Field(em, "speed"),
                             CustomTemplates = customTpls,
                             HiddenTemplates = hiddenTpls
                         };
@@ -797,6 +807,7 @@ namespace DshSelect
         {
             string lid = (id ?? "").Trim().ToLowerInvariant();
             string lname = (name ?? "").Trim().ToLowerInvariant();
+            if (lid == "auto" || lid == "automatic" || lid == "自动" || lname == "auto" || lname == "automatic" || lname == "自动") return true;
             if (string.IsNullOrEmpty(lid) || lid == "default" || lid == "默认" || lid == "model default" || lid == "跟随模型默认") return true;
             if (lname == "default" || lname == "默认" || lname == "model default" || lname == "跟随模型默认") return true;
             return false;

@@ -67,6 +67,7 @@ namespace DshSelect
                     FontSize = 13,
                     ReasoningEffort = dark ? "xhigh" : "high"
                 };
+                cfg.ActionConfigs["translate"].Speed = "fast";
                 var pal = new ThemePalette(dark);
 
                 // 1. Capsule toolbar (collapsed ">" and expanded downward "v")

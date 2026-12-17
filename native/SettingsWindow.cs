@@ -1128,6 +1128,7 @@ namespace DshSelect
         private void RebuildActiveEffortStops(bool forAction)
         {
             _effortStops.Clear();
+            if (forAction && GetActionEntry(_activeActionId).SpeedName.Length > 0) return;
             var model = forAction ? ResolveActionOverrideModel(_activeActionId) : ResolveGlobalCatalogModel();
             if (model == null || model.Efforts == null) return;
             foreach (var ef in model.Efforts)
@@ -1874,7 +1875,7 @@ namespace DshSelect
                 if (_fastSwitchRect.Contains(pt))
                 {
                     _config.FastMode = !_config.FastMode;
-                    EmitPatch(new Dictionary<string, object> { { "fastMode", _config.FastMode } }, _config.FastMode ? "已开启极速响应" : "已关闭极速响应");
+                    EmitPatch(new Dictionary<string, object> { { "fastMode", _config.FastMode } }, _config.FastMode ? "已开启精简回答" : "已关闭精简回答");
                     return;
                 }
             }
@@ -2501,7 +2502,8 @@ namespace DshSelect
                         DrawEffortSliderBlock(g, true, aDisplay);
                     else
                     {
-                        DrawCentered(g, "单独指定模型", labelFont, _palette.TextMuted,
+                        string caption = entry.SpeedName.Length > 0 ? "单独指定模型  ·  " + entry.SpeedName + "（在 DSH 的 AI 功能中调整）" : "单独指定模型";
+                        DrawCentered(g, caption, labelFont, _palette.TextMuted,
                             new RectangleF(cardX + inPad, cardY + row1H, cardW - inPad * 2, NativeMethods.Scale(26, _scale)),
                             StringAlignment.Near);
                         DrawModelButton(g, _actionModelBtnRect, aDisplay, _hoverTag == "amodel", _dropdownOpen && _dropdownKind == 1, rowFont);

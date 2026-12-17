@@ -208,7 +208,12 @@ namespace DshSelect
             _footerPanel.Invalidate();
         }
 
-        public void Status(string text)
+        public void ReportProgress(string text)
+        {
+            if (_isStreaming && !_stopped && !_wiped) Status(text);
+        }
+
+        private void Status(string text)
         {
             _status = text;
             _footerPanel.AccessibleDescription = text;
@@ -263,14 +268,26 @@ namespace DshSelect
             _onRefreshRequested(this);
         }
 
-        public Dictionary<string, object> RunPayload()
+        // The first request needs no UI state. It can travel through the pipe
+        // while WinForms creates the window and loads RichEdit for the first time.
+        internal static Dictionary<string, object> InitialRunPayload(string id, string action, string source,
+            RunModelOverride once, string app, string mode)
         {
             var payload = new Dictionary<string, object> {
-                { "type", "run" }, { "requestId", _requestId }, { "action", _actionId }, { "text", _sourceText },
-                { "app", _app }, { "mode", _mode }, { "templateId", _template }, { "context", _context },
-                { "preserve", _preserve }, { "segmented", _segmented }
+                { "type", "run" }, { "requestId", id }, { "action", action }, { "text", source },
+                { "app", app }, { "mode", mode }
             };
-            if (_runOverride != null) payload["override"] = _runOverride.ToPayload();
+            if (once != null) payload["override"] = once.ToPayload();
+            return payload;
+        }
+
+        public Dictionary<string, object> RunPayload()
+        {
+            var payload = InitialRunPayload(_requestId, _actionId, _sourceText, _runOverride, _app, _mode);
+            payload["templateId"] = _template;
+            payload["context"] = _context;
+            payload["preserve"] = _preserve;
+            payload["segmented"] = _segmented;
             if (_pendingQuestion.Length > 0)
             {
                 payload["turns"] = _turns.Take(_turns.Count - (_editingLast ? 1 : 0)).ToArray();
@@ -311,9 +328,11 @@ namespace DshSelect
             _omitted = _preserve.Any(phrase => !turn["answer"].Contains(phrase));
             if (_pendingQuestion.Length == 0 && _mode != "review" && _omitted && _audit.Length == 0)
                 _audit = "指定片段缺失，已禁用替换。";
-            object ms;
-            string status = "第 " + _turns.Count + " 轮  ·  " + model;
-            if (msg.TryGetValue("firstTextMs", out ms)) status += "  ·  首字 " + ms + " ms";
+            string status = "第 " + _turns.Count + " 轮";
+            if (_firstPaintMs >= 0) status += "  ·  首字 " + _firstPaintMs + " ms";
+            else if (msg.ContainsKey("firstTextMs")) status += "  ·  首字 " + msg["firstTextMs"] + " ms";
+            var item = _catalog == null ? null : _catalog.FindModel(provider, model);
+            status += "  ·  " + (item == null || string.IsNullOrWhiteSpace(item.Name) ? model : item.Name);
             if (!CanAppendTurn) status = "已达 32 轮  ·  可保存对话或新建选区";
             Status((_audit.Length > 0 ? "请核对约束  ·  " : "") + status);
             MarkDone();

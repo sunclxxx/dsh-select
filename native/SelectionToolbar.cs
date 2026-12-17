@@ -23,6 +23,9 @@ namespace DshSelect
         private readonly MiniTooltipForm _miniTip;
         private readonly System.Windows.Forms.Timer _fadeTimer;
         private readonly System.Windows.Forms.Timer _tipTimer;
+        private const int WarmDelay = 45;
+        private const int TipDelay = 220;
+        private bool _warmPending;
 
         private HelperConfig _config;
         private ModelCatalogCache _catalog;
@@ -78,7 +81,7 @@ namespace DshSelect
             _fadeTimer.Tick += (s, e) =>
             {
                 if (!Visible) { _fadeTimer.Stop(); InvalidateFadeCache(); return; }
-                _fadeProgress = Math.Min(1f, _fadeProgress + 0.16f);
+                _fadeProgress = Math.Min(1f, _fadeProgress + 0.24f);
                 float inv = 1f - _fadeProgress;
                 float eased = 1f - inv * inv * inv;
                 int next = (int)Math.Round(36f + (255f - 36f) * eased);
@@ -94,12 +97,19 @@ namespace DshSelect
                 PresentFadeFrame();
             };
 
-            _tipTimer = new System.Windows.Forms.Timer { Interval = 220 };
+            _tipTimer = new System.Windows.Forms.Timer { Interval = TipDelay };
             _tipTimer.Tick += (s, e) =>
             {
                 _tipTimer.Stop();
+                if (_warmPending && Visible && HoverAction.Length > 0)
+                {
+                    _warmPending = false;
+                    _onWarmRoute(_drawer.BuildRunOverrideIfNeeded());
+                    _tipTimer.Interval = TipDelay - WarmDelay;
+                    _tipTimer.Start();
+                    return;
+                }
                 ShowTooltipForHoveredSlot();
-                if (Visible && HoverAction.Length > 0 && _onWarmRoute != null) _onWarmRoute(_drawer.BuildRunOverrideIfNeeded());
             };
         }
 
@@ -245,8 +255,8 @@ namespace DshSelect
             Location = new Point(x, y);
             _anchorScreenPoint = new Point(x + _shadowPad, y + _shadowPad);
 
-            _fadeProgress = 0.08f;
-            _currentAlpha = 48;
+            _fadeProgress = 0.18f;
+            _currentAlpha = 146;
             NativeMethods.SetWindowPos(
                 Handle,
                 NativeMethods.HWND_TOPMOST,
@@ -321,7 +331,12 @@ namespace DshSelect
                 Cursor = next >= 0 ? Cursors.Hand : Cursors.Default;
                 _miniTip.HideTip();
                 _tipTimer.Stop();
-                if (next >= 0) _tipTimer.Start();
+                if (next >= 0)
+                {
+                    _warmPending = _onWarmRoute != null && HoverAction.Length > 0;
+                    _tipTimer.Interval = _warmPending ? WarmDelay : TipDelay;
+                    _tipTimer.Start();
+                }
                 RenderLayered();
             }
         }

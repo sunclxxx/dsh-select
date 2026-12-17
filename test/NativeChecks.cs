@@ -13,6 +13,9 @@ namespace DshSelect
 {
     internal sealed partial class ResultWindowForm
     {
+        internal string FooterForTest { get { return _footerPanel.AccessibleDescription; } }
+        internal void SetPaintTimeForTest(long elapsed) { _firstPaintMs = elapsed; }
+
         internal MenuEntry[] OptionsForTest()
         {
             _captureMenu = menu => {};
@@ -73,6 +76,34 @@ namespace DshSelect
         {
             try
             {
+                if (args.Length == 1 && args[0] == "pipe")
+                {
+                    // Never present test previews or install test hooks on the interactive desktop.
+                    IntPtr isolated = CreateDesktop("DshSelectPreview-" + Guid.NewGuid().ToString("N"),
+                        IntPtr.Zero, IntPtr.Zero, 0, 0x1ff, IntPtr.Zero);
+                    if (isolated == IntPtr.Zero && Marshal.GetLastWin32Error() == 5) return 77;
+                    if (isolated == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
+                    // The main STA may already own a COM window and cannot switch desktops.
+                    Exception failure = null;
+                    var preview = new Thread(() => {
+                        try
+                        {
+                            if (!SetThreadDesktop(isolated)) throw new Win32Exception(Marshal.GetLastWin32Error());
+                            NativeMethods.EnableDpiAwareness();
+                            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+                            Application.EnableVisualStyles();
+                            Application.SetCompatibleTextRenderingDefault(false);
+                            using (var app = new DshSelectAppContext(0)) Application.Run(app);
+                        }
+                        catch (Exception ex) { failure = ex; }
+                    });
+                    preview.SetApartmentState(ApartmentState.STA);
+                    preview.Start();
+                    // Keep the original STA responsive to WinForms teardown messages.
+                    while (!preview.Join(10)) Application.DoEvents();
+                    if (failure != null) throw failure;
+                    return 0;
+                }
                 if (args.Length == 1 && args[0] == "selection")
                 {
                     CheckSelection();
@@ -104,6 +135,16 @@ namespace DshSelect
                     CheckTemplates();
                     CheckPartialResult();
                     CheckFollowups();
+                    var once = new RunModelOverride {
+                        Provider = "fixture", Model = "m", HasEffortOverride = true, ReasoningEffort = "high"
+                    };
+                    var early = ResultWindowForm.InitialRunPayload("id", "optimize", " sample ", once, "demo.exe", "review");
+                    var route = (Dictionary<string, object>)early["override"];
+                    Check((string)early["text"] == " sample " && (string)early["app"] == "demo.exe" &&
+                        (string)early["mode"] == "review" && (string)route["model"] == "m" &&
+                        (string)route["reasoningEffort"] == "high", "early dispatch preserves the manual choice and context");
+                    Check(EffortLabels.IsDefaultEffort("automatic", "") && EffortLabels.IsDefaultEffort("auto", "自动")
+                        && !EffortLabels.IsDefaultEffort("off", "关闭"), "concrete slider stops only");
                     var defaults = new HelperConfig();
                     Check(!defaults.HotkeysEnabled && defaults.Actions.Count == 3, "no default global shortcuts or extra actions");
                     defaults.ApplyFromDictionary(new Dictionary<string, object> {
@@ -265,6 +306,8 @@ namespace DshSelect
                     int initial = counter.Changes;
                     Pump(260);
                     Check(counter.Changes == initial, "no timer repaint while waiting");
+                    win.AppendDelta("\n  ");
+                    Check(counter.Changes == initial && body.Text.Contains("生成中"), "whitespace is not first text");
                     win.AppendReasoning();
                     Check(body.Text.Contains("思考中"), "reasoning status");
                     int reasoning = counter.Changes;
@@ -495,16 +538,20 @@ namespace DshSelect
                 new Point(20, 20), w => w.BeginStreamingState("run" + (++requests)), w => {}))
             {
                 win.Connect(replies.Add, new ModelCatalogCache(), null, "demo.exe");
-                var done = new Dictionary<string, object> { { "provider", "p" }, { "model", "m" } };
+                var done = new Dictionary<string, object> { { "provider", "p" }, { "model", "m" }, { "firstTextMs", 300 } };
                 win.AppendDelta("初稿");
+                win.SetPaintTimeForTest(320);
                 win.CompleteTurn(done);
                 win.CompleteTurn(done);
+                win.ReportProgress("late progress");
+                Check(win.FooterForTest.Contains("首字 320 ms"), "show actual first paint and ignore stale progress");
                 Check(win.TurnCount == 1 && replies.Count == 0, "no automatic save");
                 win.Ask("精简");
                 var payload = win.RunPayload();
                 Check((string)payload["followup"] == "精简" && ((Array)payload["turns"]).Length == 1, "follow-up pairs");
                 win.AppendDelta("修改稿");
                 win.CompleteTurn(done);
+                Check(win.FooterForTest.Contains("首字 300 ms"), "clear first paint on follow-up and fall back to host time");
                 Check(win.TurnCount == 2, "two turns");
                 var controls = win.Controls.OfType<Panel>().SelectMany(p => p.Controls.OfType<Button>());
                 Check(controls.Any(b => b.Text == "保存到对话") && controls.Any(b => b.Text == "追问"), "window commands");

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -58,6 +60,42 @@ test("native Windows helper", {
     await t.test("settings wait for confirmation and retain drafts on write failure", () => run(["settings"]));
     await t.test("templates, conversation limits, retry, partial output and clipboard guards", () => run(["window"]));
     await t.test("preview stays idle while waiting and batches streaming updates", () => run(["render"]));
+    await t.test("an immediate reply during window creation is painted and acknowledged once", async (t) => {
+      const child = spawn(exe, ["pipe"], { windowsHide: true, timeout: 15000 });
+      const closed = once(child, "close");
+      const send = (value) => child.stdin.write(JSON.stringify(value) + "\n");
+      let error = "", painted = 0, requestId;
+      child.stderr.setEncoding("utf8").on("data", s => { error += s; });
+      try {
+        for await (const line of createInterface({ input: child.stdout })) {
+          const frame = JSON.parse(line);
+          if (frame.type === "ready") {
+            send({ type: "config", hotkeysEnabled: false });
+            send({ type: "preview", action: "translate", text: "Hello" });
+          } else if (frame.type === "run") {
+            assert.equal(frame.text, "Hello");
+            assert.equal(requestId, undefined);
+            requestId = frame.requestId;
+            send({ type: "delta", requestId, text: "\n " });
+            send({ type: "delta", requestId, text: "你" });
+            send({ type: "delta", requestId, text: "好" });
+            send({ type: "done", requestId, provider: "fixture", model: "text" });
+          } else if (frame.type === "firstRendered") {
+            assert.deepEqual(Object.keys(frame).sort(), ["elapsedMs", "requestId", "type"]);
+            assert.equal(frame.requestId, requestId);
+            assert.ok(Number.isSafeInteger(frame.elapsedMs) && frame.elapsedMs >= 0);
+            if (++painted === 1) child.stdin.end(JSON.stringify({ type: "shutdown" }) + "\n");
+          }
+        }
+        const [code] = await closed;
+        if (code === 77) return t.skip("Cannot create an isolated preview desktop in this session.");
+        assert.equal(code, 0, error || "preview timed out");
+        assert.equal(painted, 1);
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) child.kill();
+        await closed;
+      }
+    });
     await t.test("Windows UI Automation reads selections and excludes carets and passwords", () => run(["selection"]));
     await t.test("Win32 clipboard round trip on a private window station", async (t) => {
       try {

@@ -25,6 +25,9 @@ namespace DshSelect
         private SettingsWindowForm _settingsWindow;
         private readonly List<ResultWindowForm> _resultWindows = new List<ResultWindowForm>();
         private readonly Dictionary<string, ResultWindowForm> _windowsByRequest = new Dictionary<string, ResultWindowForm>();
+        private readonly Dictionary<string, List<Dictionary<string, object>>> _opening =
+            new Dictionary<string, List<Dictionary<string, object>>>();
+        private readonly System.Windows.Forms.Timer _idleTrim = new System.Windows.Forms.Timer { Interval = 90000 };
         private readonly object _stdoutLock = new object();
         private readonly StreamWriter _stdoutWriter;
         private readonly JavaScriptSerializer _json = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 };
@@ -91,21 +94,32 @@ namespace DshSelect
             SendJson(new Dictionary<string, object>
             {
                 { "type", "ready" },
-                { "version", "1.2.7" },
+                { "version", "1.3.0" },
                 { "pid", _ownPid }
             });
+            _idleTrim.Tick += (s, e) =>
+            {
+                _idleTrim.Stop();
+                if (_isShuttingDown || !_dirtySinceTrim || !IsIdle()) return;
+                _dirtySinceTrim = false;
+                NativeMethods.TrimWorkingSet();
+            };
             TrimIfIdle();
         }
 
+        private bool IsIdle()
+        {
+            bool settingsOpen = _settingsWindow != null && !_settingsWindow.IsClosed && _settingsWindow.Visible;
+            return _resultWindows.Count == 0 && !_toolbar.Visible && !settingsOpen && _opening.Count == 0 &&
+                Volatile.Read(ref _pendingCapture) == 0;
+        }
+
+        // Reclaim idle pages once, not between two clicks on consecutive selections.
         private void TrimIfIdle()
         {
-            if (!_dirtySinceTrim || _isShuttingDown) return;
-            bool settingsOpen = _settingsWindow != null && !_settingsWindow.IsClosed && _settingsWindow.Visible;
-            if (_resultWindows.Count == 0 && !_toolbar.Visible && !settingsOpen)
-            {
-                _dirtySinceTrim = false;
-                NativeMethods.TrimWorkingSet();
-            }
+            if (!_dirtySinceTrim || _isShuttingDown || !IsIdle()) return;
+            _idleTrim.Stop();
+            _idleTrim.Start();
         }
 
         private void RequestFreshModels()
@@ -590,12 +604,13 @@ namespace DshSelect
                     }
 
                     bool isTerminal, isExplorer;
-                    if (SelectionCapturer.IsIgnoredWindow(fg, _config, out isTerminal, out isExplorer))
+                    string process;
+                    if (SelectionCapturer.IsIgnoredWindow(fg, _config, out isTerminal, out isExplorer, out process))
                     {
                         return;
                     }
 
-                    string app = NativeMethods.GetProcessNameForWindow(fg).ToLowerInvariant();
+                    string app = process.ToLowerInvariant();
                     AppRule rule;
                     _config.Rules.TryGetValue(app, out rule);
                     if (rule != null && (rule.Trigger == "off" || (shortcut == null && rule.Trigger == "keys"))) return;
@@ -648,6 +663,7 @@ namespace DshSelect
         private void HandleActionSelected(string actionId, string selectedText, Point anchor, RunModelOverride runOverride, bool truncated = false)
         {
             if (_isShuttingDown || string.IsNullOrEmpty(selectedText)) return;
+            long started = Stopwatch.GetTimestamp();
             _dirtySinceTrim = true;
 
             foreach (var existing in new List<ResultWindowForm>(_resultWindows))
@@ -670,24 +686,34 @@ namespace DshSelect
 
             string reqId = Guid.NewGuid().ToString("N");
 
-            var win = new ResultWindowForm(
-                _config,
-                actionId,
-                selectedText,
-                reqId,
-                runOverride,
-                adjusted,
-                HandleRefreshRequested,
-                HandleWindowClosedAndWiped
-            ) { SelectionTruncated = truncated };
-
-            win.Connect(SendJson, _catalog, _origin, _sourceApp);
+            var origin = _origin;
+            var app = _sourceApp;
             _origin = null;
             _sourceApp = "";
-            _resultWindows.Add(win);
-            _windowsByRequest[reqId] = win;
-            SendJson(win.RunPayload());
-            win.ShowWindow();
+            // Dispatch only after the user chooses an action. Nested UI message
+            // loops during handle creation must not drop a fast local reply.
+            var pending = new List<Dictionary<string, object>>();
+            _opening.Add(reqId, pending);
+            ResultWindowForm win = null;
+            try
+            {
+                SendJson(ResultWindowForm.InitialRunPayload(reqId, actionId, selectedText, runOverride, app, _config.Optimization));
+                win = new ResultWindowForm(_config, actionId, selectedText, reqId, runOverride, adjusted,
+                    HandleRefreshRequested, HandleWindowClosedAndWiped) { SelectionTruncated = truncated, RequestStart = started };
+                win.Connect(SendJson, _catalog, origin, app);
+                if (_isShuttingDown) { win.Dispose(); return; }
+                _resultWindows.Add(win);
+                _windowsByRequest[reqId] = win;
+                win.ShowWindow();
+            }
+            catch
+            {
+                if (win != null) win.Dispose();
+                else SendJson(new Dictionary<string, object> { { "type", "cancel" }, { "requestId", reqId } });
+                throw;
+            }
+            finally { _opening.Remove(reqId); }
+            foreach (var frame in pending) HandleHostMessageOnUi(frame);
         }
 
         private void HandleRefreshRequested(ResultWindowForm win)
@@ -731,6 +757,7 @@ namespace DshSelect
         {
             var t = new Thread(() =>
             {
+                var readerJson = new JavaScriptSerializer { MaxJsonLength = _json.MaxJsonLength };
                 try
                 {
                     using (var reader = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false)))
@@ -741,7 +768,7 @@ namespace DshSelect
                             if (string.IsNullOrWhiteSpace(line)) continue;
                             try
                             {
-                                var msg = _json.Deserialize<Dictionary<string, object>>(line);
+                                var msg = readerJson.Deserialize<Dictionary<string, object>>(line);
                                 if (msg != null)
                                 {
                                     RunOnUi(() => HandleHostMessageOnUi(msg));
@@ -819,6 +846,8 @@ namespace DshSelect
             string reqId = msg.TryGetValue("requestId", out reqObj) ? (reqObj as string) : null;
             if (string.IsNullOrEmpty(reqId)) return;
 
+            List<Dictionary<string, object>> pending;
+            if (_opening.TryGetValue(reqId, out pending)) { pending.Add(msg); return; }
             ResultWindowForm win;
             if (!_windowsByRequest.TryGetValue(reqId, out win) || win.IsWiped) return;
 
@@ -837,7 +866,7 @@ namespace DshSelect
                 win.CompleteTurn(msg);
             }
             else if (type == "workspaces") win.ChooseWorkspace(msg);
-            else if (type == "progress") win.Status(HelperConfig.Field(msg, "message"));
+            else if (type == "progress") win.ReportProgress(HelperConfig.Field(msg, "message"));
             else if (type == "saved") win.Saved(msg);
             else if (type == "error")
             {
@@ -876,6 +905,7 @@ namespace DshSelect
             try { if (_parentProcess != null) { _parentProcess.Dispose(); _parentProcess = null; } } catch { }
 
             _shortcuts.Dispose();
+            _idleTrim.Dispose();
             UninstallHooks();
             try { _toolbar.HideAndWipe(); _toolbar.Dispose(); } catch { }
             try { if (_settingsWindow != null && !_settingsWindow.IsClosed) _settingsWindow.CloseWindow(); } catch { }
